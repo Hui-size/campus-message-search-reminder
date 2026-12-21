@@ -4,7 +4,7 @@ const session = useSession();
 </script>
 <template>
   <header>
-    <b>多源智能知识库与信息处理系统</b><span>本地联调 · 模拟数据</span>
+    <b>聊天记录检索与待办提醒</b><span>本地联调 · 重启清空</span>
     <el-button
       v-if="session.token"
       text

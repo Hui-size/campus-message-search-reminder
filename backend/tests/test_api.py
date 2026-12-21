@@ -95,6 +95,70 @@ def test_contract():
     path = "reports/" + report["report_id"]
     assert call("GET", path) == call("GET", "reports?kb_id=" + k)[0]
     assert call("GET", path + "/download") == report["markdown"]
+    src = call(
+        "POST", "message-sources", 201, json=dict(kb_id=k, name="课程群", kind="group")
+    )
+    assert call("GET", "message-sources?kb_id=" + k)[0]["source_id"] == src["source_id"]
+    scope = dict(kb_id=k, source_id=src["source_id"])
+    query = "?kb_id=" + k + "&source_id=" + src["source_id"]
+    batch = call(
+        "POST",
+        "chat-imports",
+        202,
+        data=dict(
+            scope,
+            text="2026-12-21 10:00 | 老师 | 提交报告\n2026-12-21 10:01 | 学生 | 无关内容",
+        ),
+    )
+    rows = call("GET", "chat-messages" + query)
+    msg = rows[0]["msg_id"]
+    ctx = call("GET", "chat-messages/" + msg + "/context" + query)
+    assert ctx["focus_id"] == msg and ctx["messages"] == rows
+    selection = dict(scope, msg_ids=[msg])
+    suggestion = call("POST", "task-suggestions", json=selection)[0]
+    assert suggestion["evidence_ids"] == [msg]
+    payload = dict(
+        kb_id=k,
+        title=suggestion["title"],
+        request_id=str(uuid4()),
+        evidence_ids=[msg],
+        due_at="2099-12-28T18:00:00+08:00",
+        remind_at="2099-12-28T17:00:00+08:00",
+    )
+    task = call("POST", "reminders", 201, json=payload)
+    assert call("POST", "reminders", json=payload) == task
+    assert call("GET", "reminders?kb_id=" + k) == [task]
+    assert call("GET", "reminders?kb_id=" + k + "&end_at=2099-12-28T10:00:00Z") == []
+    call(
+        "PATCH",
+        "reminders/" + task["reminder_id"],
+        json=dict(version=1, status="completed"),
+    )
+    call("POST", "task-suggestions", 422, json=dict(scope, msg_ids=[msg, msg]))
+    call("POST", "analyze", 422, json=dict(scope, doc_id=d))
+    assert call("POST", "analyze", json=scope)["source_id"] == src["source_id"]
+    assert (
+        call("POST", "reports", 201, json=dict(scope, mode="local", topic="周报"))[
+            "sources"
+        ][0]["type"]
+        == "chat"
+    )
+    filters = dict(source_id=src["source_id"], sender="老师")
+    restricted = dict(chat, filters=filters, mode="local", question="报告")
+    result = call("POST", "chat/stream", json=restricted)
+    assert msg in result and "无关内容" not in result and "独有样本" not in result
+    call("POST", "chat/stream", 422, json=dict(restricted, mode="hybrid"))
+    call("POST", "chat/stream", 422, json=dict(restricted, filters={}))
+    empty = call(
+        "POST",
+        "chat/stream",
+        json=dict(restricted, filters=dict(filters, sender="未知")),
+    )
+    assert "没有找到" in empty and msg not in empty and "独有样本" not in empty
+    call("DELETE", "documents/" + batch["doc_id"])
+    assert call("GET", "reminders?kb_id=" + k)[0]["source_missing"]
+    assert "提交报告" not in json.dumps(call("GET", history), ensure_ascii=False)
+    assert call("GET", "reports?kb_id=" + k)[0]["warnings"] == ["SOURCE_DELETED"]
     account()
     for url in [path, path + "/download", history, "documents/" + d, "kbs/" + k]:
         call("GET", url, 404)

@@ -24,8 +24,8 @@ async function enter(register = false) {
 </script>
 <template>
   <main class="login">
-    <small>KNOWLEDGE WORKSPACE</small>
-    <h1>进入知识库</h1>
+    <small>消息中心 · 待办提醒</small>
+    <h1>进入个人工作区</h1>
     <p>
       首次使用请注册测试账号。后端重启后数据清空，请勿填写真实密码或上传私人资料。
     </p>

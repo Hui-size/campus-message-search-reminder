@@ -2,11 +2,13 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from app.api.routes import router
+from app.api.inbox import router as inbox_router
 from app.core.config import SPEC, uid
 from app.contracts import ContractError
 
 app = FastAPI(title=SPEC["info"]["title"])
 app.include_router(router)
+app.include_router(inbox_router)
 app.openapi = lambda: SPEC
 
 

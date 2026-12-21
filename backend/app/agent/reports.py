@@ -3,6 +3,6 @@ def render(topic, sources):
     for item in sources:
         lines.append(
             f"[{item['ref']}] "
-            + (item["source"] if item["type"] == "local" else item["url"])
+            + (item["source"] if item["type"] != "web" else item["url"])
         )
     return "\n".join(lines)
