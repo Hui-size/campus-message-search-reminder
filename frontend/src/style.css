@@ -1,0 +1,136 @@
+:root {
+  font-family: "Microsoft YaHei", sans-serif;
+  color: #173431;
+  background: #f3f6f5;
+  --el-color-primary: #11685e;
+  --el-color-primary-light-3: #369589;
+  --el-color-primary-dark-2: #09463f;
+}
+body {
+  margin: 0;
+}
+header,
+main,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+header {
+  background: white;
+  padding: 18px 5%;
+  border-bottom: 1px solid #dde6e3;
+}
+header span {
+  margin-left: auto;
+  font-size: 13px;
+  color: #976120;
+  background: #fff5de;
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+main {
+  width: 90%;
+  margin: 42px auto;
+  max-width: 1120px;
+  align-items: flex-start;
+  gap: 28px;
+}
+.login,
+section,
+aside {
+  background: white;
+  border: 1px solid #dde6e3;
+  border-radius: 15px;
+  padding: 30px;
+  box-sizing: border-box;
+}
+.login {
+  display: block;
+  max-width: 440px;
+  margin-top: 10vh;
+}
+label,
+small {
+  display: block;
+  margin: 16px 0 8px;
+}
+small,
+.source,
+a {
+  color: #11685e;
+  font-weight: 600;
+  font-size: 13px;
+}
+.row {
+  margin: 18px 0 8px;
+}
+p {
+  color: #59716b;
+  font-size: 14px;
+  line-height: 1.8;
+}
+aside {
+  display: grid;
+  gap: 10px;
+  width: 240px;
+  padding: 20px;
+}
+aside button:not(.el-button) {
+  border: none;
+  background: white;
+  color: #36534d;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 12px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+aside button.chosen {
+  background: #e2f2ec;
+}
+section {
+  flex: 1;
+  min-width: 0;
+  min-height: 380px;
+}
+section > .row:first-child {
+  margin: 0 0 24px;
+  justify-content: space-between;
+}
+h2 {
+  margin: 0;
+}
+h3 {
+  margin-top: 34px;
+}
+article {
+  border-top: 1px solid #e2ebe7;
+  padding: 16px 0;
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+pre {
+  white-space: pre-wrap;
+  font: inherit;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  main {
+    flex-direction: column;
+    margin: 20px auto;
+  }
+  aside,
+  section {
+    width: 100%;
+    padding: 16px;
+  }
+  header {
+    flex-wrap: wrap;
+  }
+  input {
+    max-width: 100%;
+  }
+}

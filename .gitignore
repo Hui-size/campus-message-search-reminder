@@ -1,0 +1,33 @@
+# Local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Python / JS
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+# Private runtime data
+storage/
+uploads/
+data/
+vectorstore/
+.cache/
+*.log
+*.db
+*.sqlite*
+*.faiss
+*.safetensors
+# IDE
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+~$*

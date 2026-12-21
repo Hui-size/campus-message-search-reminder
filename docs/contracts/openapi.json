@@ -1,0 +1,2855 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "多源智能知识库与信息处理系统设计与实现",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/auth/register": {
+      "post": {
+        "summary": "注册",
+        "operationId": "post_auth_register",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "注册",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/User"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "username": "demo_user",
+                    "created_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              },
+              "example": {
+                "username": "demo_user",
+                "password": "demo-only-123"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "登录",
+        "operationId": "post_auth_login",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Token"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "access_token": "mock-only",
+                    "token_type": "Bearer",
+                    "expires_in": 7200,
+                    "user": {
+                      "user_id": "00000000-0000-4000-8000-000000000001",
+                      "username": "demo_user",
+                      "created_at": "2026-12-22T02:00:00.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              },
+              "example": {
+                "username": "demo_user",
+                "password": "demo-only-123"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "summary": "当前用户",
+        "operationId": "get_auth_me",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "当前用户",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/User"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "username": "demo_user",
+                    "created_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kbs": {
+      "post": {
+        "summary": "创建知识库",
+        "operationId": "post_kbs",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "创建知识库",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KB"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "name": "检索课程",
+                    "description": "课程资料",
+                    "status": "active",
+                    "created_at": "2026-12-22T02:00:00.000Z",
+                    "updated_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KBInput"
+              },
+              "example": {
+                "name": "检索课程"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "我的知识库",
+        "operationId": "get_kbs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "我的知识库",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/KB"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": [
+                    {
+                      "user_id": "00000000-0000-4000-8000-000000000001",
+                      "kb_id": "00000000-0000-4000-8000-000000000002",
+                      "name": "检索课程",
+                      "description": "课程资料",
+                      "status": "active",
+                      "created_at": "2026-12-22T02:00:00.000Z",
+                      "updated_at": "2026-12-22T02:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kbs/{kb_id}": {
+      "get": {
+        "summary": "知识库详情",
+        "operationId": "get_kbs_kb_id",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "知识库详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KB"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "name": "检索课程",
+                    "description": "课程资料",
+                    "status": "active",
+                    "created_at": "2026-12-22T02:00:00.000Z",
+                    "updated_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "删除知识库",
+        "operationId": "delete_kbs_kb_id",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除知识库",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Deleted"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/documents": {
+      "post": {
+        "summary": "上传单个文件",
+        "operationId": "post_documents",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "上传单个文件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Document"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "doc_id": "00000000-0000-4000-8000-000000000003",
+                    "filename": "检索笔记.pdf",
+                    "size_bytes": 4096,
+                    "status": "pending",
+                    "error_code": null,
+                    "error_message": null,
+                    "created_at": "2026-12-22T02:00:00.000Z",
+                    "updated_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kb_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "kb_id",
+                  "file"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "知识库文档",
+        "operationId": "get_documents",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "知识库文档",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Document"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": [
+                    {
+                      "user_id": "00000000-0000-4000-8000-000000000001",
+                      "kb_id": "00000000-0000-4000-8000-000000000002",
+                      "doc_id": "00000000-0000-4000-8000-000000000003",
+                      "filename": "检索笔记.pdf",
+                      "size_bytes": 4096,
+                      "status": "ready",
+                      "error_code": null,
+                      "error_message": null,
+                      "created_at": "2026-12-22T02:00:00.000Z",
+                      "updated_at": "2026-12-22T02:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/documents/{doc_id}": {
+      "get": {
+        "summary": "文档处理进度",
+        "operationId": "get_documents_doc_id",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文档处理进度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Document"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "doc_id": "00000000-0000-4000-8000-000000000003",
+                    "filename": "检索笔记.pdf",
+                    "size_bytes": 4096,
+                    "status": "ready",
+                    "error_code": null,
+                    "error_message": null,
+                    "created_at": "2026-12-22T02:00:00.000Z",
+                    "updated_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "删除文档",
+        "operationId": "delete_documents_doc_id",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除文档",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Deleted"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/documents/{doc_id}/retry": {
+      "post": {
+        "summary": "重试处理失败的文档",
+        "operationId": "post_documents_doc_id_retry",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "重试处理失败的文档",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Document"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "doc_id": "00000000-0000-4000-8000-000000000003",
+                    "filename": "检索笔记.pdf",
+                    "size_bytes": 4096,
+                    "status": "pending",
+                    "error_code": null,
+                    "error_message": null,
+                    "created_at": "2026-12-22T02:00:00.000Z",
+                    "updated_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations": {
+      "post": {
+        "summary": "新建会话",
+        "operationId": "post_chat_conversations",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "新建会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Conversation"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "conversation_id": "00000000-0000-4000-8000-000000000005",
+                    "title": "检索练习",
+                    "created_at": "2026-12-22T02:00:00.000Z",
+                    "updated_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationInput"
+              },
+              "example": {
+                "kb_id": "00000000-0000-4000-8000-000000000002",
+                "title": "检索练习"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "会话列表",
+        "operationId": "get_chat_conversations",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Conversation"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": [
+                    {
+                      "user_id": "00000000-0000-4000-8000-000000000001",
+                      "kb_id": "00000000-0000-4000-8000-000000000002",
+                      "conversation_id": "00000000-0000-4000-8000-000000000005",
+                      "title": "检索练习",
+                      "created_at": "2026-12-22T02:00:00.000Z",
+                      "updated_at": "2026-12-22T02:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/conversations/{conversation_id}/messages": {
+      "get": {
+        "summary": "会话消息",
+        "operationId": "get_chat_conversations_conversation_id_messages",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话消息",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Message"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": [
+                    {
+                      "conversation_id": "00000000-0000-4000-8000-000000000005",
+                      "message_id": "00000000-0000-4000-8000-000000000009",
+                      "seq": 1,
+                      "role": "user",
+                      "mode": "hybrid",
+                      "content": "RRF 如何融合结果？",
+                      "sources": [],
+                      "warnings": [],
+                      "created_at": "2026-12-22T02:00:00.000Z"
+                    },
+                    {
+                      "conversation_id": "00000000-0000-4000-8000-000000000005",
+                      "message_id": "00000000-0000-4000-8000-000000000006",
+                      "seq": 2,
+                      "role": "assistant",
+                      "mode": "hybrid",
+                      "content": "RRF 按名次融合结果[1][2]。",
+                      "sources": [
+                        {
+                          "type": "local",
+                          "ref": 1,
+                          "doc_id": "00000000-0000-4000-8000-000000000003",
+                          "chunk_id": "00000000-0000-4000-8000-000000000004",
+                          "source": "检索笔记.pdf",
+                          "page": 2,
+                          "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+                        },
+                        {
+                          "type": "web",
+                          "ref": 2,
+                          "title": "融合排序演示",
+                          "url": "https://example.org/rrf",
+                          "summary": "演示数据，RRF 使用排名。"
+                        }
+                      ],
+                      "warnings": [],
+                      "created_at": "2026-12-22T02:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/stream": {
+      "post": {
+        "summary": "流式问答",
+        "operationId": "post_chat_stream",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "流式问答",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: delta\ndata: {\"text\":\"RRF 按名次融合结果[1][2]。\"}\n\nevent: sources\ndata: {\"sources\":[{\"type\":\"local\",\"ref\":1,\"doc_id\":\"00000000-0000-4000-8000-000000000003\",\"chunk_id\":\"00000000-0000-4000-8000-000000000004\",\"source\":\"检索笔记.pdf\",\"page\":2,\"excerpt\":\"RRF 根据候选片段在各路结果中的名次融合排序。\"},{\"type\":\"web\",\"ref\":2,\"title\":\"融合排序演示\",\"url\":\"https://example.org/rrf\",\"summary\":\"演示数据，RRF 使用排名。\"}],\"warnings\":[]}\n\nevent: done\ndata: {\"message_id\":\"00000000-0000-4000-8000-000000000006\",\"conversation_id\":\"00000000-0000-4000-8000-000000000005\",\"request_id\":\"00000000-0000-4000-8000-000000000008\"}\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatInput"
+              },
+              "example": {
+                "kb_id": "00000000-0000-4000-8000-000000000002",
+                "conversation_id": "00000000-0000-4000-8000-000000000005",
+                "question": "RRF 如何融合结果？",
+                "mode": "hybrid"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analyze": {
+      "post": {
+        "summary": "指定文档摘要和关键信息",
+        "operationId": "post_analyze",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "指定文档摘要和关键信息",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Analysis"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "doc_id": "00000000-0000-4000-8000-000000000003",
+                    "summary": "介绍 RRF。",
+                    "keywords": [
+                      "RRF"
+                    ],
+                    "key_points": [
+                      "按排名融合"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzeInput"
+              },
+              "example": {
+                "kb_id": "00000000-0000-4000-8000-000000000002",
+                "doc_id": "00000000-0000-4000-8000-000000000003"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports": {
+      "post": {
+        "summary": "生成报告",
+        "operationId": "post_reports",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "生成报告",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Report"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "topic": "融合排序",
+                    "mode": "local",
+                    "report_id": "00000000-0000-4000-8000-000000000007",
+                    "markdown": "# 融合排序\n\n按名次融合[1]。\n\n## 参考来源\n[1] 检索笔记.pdf，第 2 页",
+                    "sources": [
+                      {
+                        "type": "local",
+                        "ref": 1,
+                        "doc_id": "00000000-0000-4000-8000-000000000003",
+                        "chunk_id": "00000000-0000-4000-8000-000000000004",
+                        "source": "检索笔记.pdf",
+                        "page": 2,
+                        "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+                      }
+                    ],
+                    "warnings": [],
+                    "created_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportInput"
+              },
+              "example": {
+                "kb_id": "00000000-0000-4000-8000-000000000002",
+                "topic": "融合排序",
+                "mode": "local"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "报告列表",
+        "operationId": "get_reports",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "报告列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Report"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": [
+                    {
+                      "kb_id": "00000000-0000-4000-8000-000000000002",
+                      "topic": "融合排序",
+                      "mode": "local",
+                      "report_id": "00000000-0000-4000-8000-000000000007",
+                      "markdown": "# 融合排序\n\n按名次融合[1]。\n\n## 参考来源\n[1] 检索笔记.pdf，第 2 页",
+                      "sources": [
+                        {
+                          "type": "local",
+                          "ref": 1,
+                          "doc_id": "00000000-0000-4000-8000-000000000003",
+                          "chunk_id": "00000000-0000-4000-8000-000000000004",
+                          "source": "检索笔记.pdf",
+                          "page": 2,
+                          "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+                        }
+                      ],
+                      "warnings": [],
+                      "created_at": "2026-12-22T02:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/{report_id}": {
+      "get": {
+        "summary": "报告详情",
+        "operationId": "get_reports_report_id",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "报告详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Report"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "topic": "融合排序",
+                    "mode": "local",
+                    "report_id": "00000000-0000-4000-8000-000000000007",
+                    "markdown": "# 融合排序\n\n按名次融合[1]。\n\n## 参考来源\n[1] 检索笔记.pdf，第 2 页",
+                    "sources": [
+                      {
+                        "type": "local",
+                        "ref": 1,
+                        "doc_id": "00000000-0000-4000-8000-000000000003",
+                        "chunk_id": "00000000-0000-4000-8000-000000000004",
+                        "source": "检索笔记.pdf",
+                        "page": 2,
+                        "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+                      }
+                    ],
+                    "warnings": [],
+                    "created_at": "2026-12-22T02:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/{report_id}/download": {
+      "get": {
+        "summary": "下载 Markdown",
+        "operationId": "get_reports_report_id_download",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "下载 Markdown",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "# 融合排序\n\n按名次融合[1]。\n\n## 参考来源\n[1] 检索笔记.pdf，第 2 页"
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Credentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 50
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "examples": [
+          {
+            "username": "demo_user",
+            "password": "demo-only-123"
+          }
+        ]
+      },
+      "User": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 50
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "created_at"
+        ],
+        "examples": [
+          {
+            "user_id": "00000000-0000-4000-8000-000000000001",
+            "username": "demo_user",
+            "created_at": "2026-12-22T02:00:00.000Z"
+          }
+        ]
+      },
+      "Token": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "user"
+        ],
+        "examples": [
+          {
+            "access_token": "mock-only",
+            "token_type": "Bearer",
+            "expires_in": 7200,
+            "user": {
+              "user_id": "00000000-0000-4000-8000-000000000001",
+              "username": "demo_user",
+              "created_at": "2026-12-22T02:00:00.000Z"
+            }
+          }
+        ]
+      },
+      "KBInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "examples": [
+          {
+            "name": "检索课程"
+          }
+        ]
+      },
+      "KB": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "deleting",
+              "delete_failed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "user_id",
+          "kb_id",
+          "name",
+          "description",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "examples": [
+          {
+            "user_id": "00000000-0000-4000-8000-000000000001",
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "name": "检索课程",
+            "description": "课程资料",
+            "status": "active",
+            "created_at": "2026-12-22T02:00:00.000Z",
+            "updated_at": "2026-12-22T02:00:00.000Z"
+          }
+        ]
+      },
+      "Document": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "doc_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "filename": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "parsing",
+              "indexing",
+              "ready",
+              "failed",
+              "deleting",
+              "delete_failed"
+            ]
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "user_id",
+          "kb_id",
+          "doc_id",
+          "filename",
+          "size_bytes",
+          "status",
+          "error_code",
+          "error_message",
+          "created_at",
+          "updated_at"
+        ],
+        "examples": [
+          {
+            "user_id": "00000000-0000-4000-8000-000000000001",
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "doc_id": "00000000-0000-4000-8000-000000000003",
+            "filename": "检索笔记.pdf",
+            "size_bytes": 4096,
+            "status": "ready",
+            "error_code": null,
+            "error_message": null,
+            "created_at": "2026-12-22T02:00:00.000Z",
+            "updated_at": "2026-12-22T02:00:00.000Z"
+          }
+        ]
+      },
+      "Chunk": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "doc_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chunk_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chunk_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "user_id",
+          "kb_id",
+          "doc_id",
+          "chunk_id",
+          "chunk_index",
+          "text",
+          "source",
+          "page"
+        ],
+        "examples": [
+          {
+            "user_id": "00000000-0000-4000-8000-000000000001",
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "doc_id": "00000000-0000-4000-8000-000000000003",
+            "chunk_id": "00000000-0000-4000-8000-000000000004",
+            "chunk_index": 0,
+            "text": "RRF 根据候选片段在各路结果中的名次融合排序。",
+            "source": "检索笔记.pdf",
+            "page": 2
+          }
+        ]
+      },
+      "Hit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "chunk": {
+            "$ref": "#/components/schemas/Chunk"
+          },
+          "rrf_score": {
+            "type": "number"
+          },
+          "rerank_score": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "chunk",
+          "rrf_score",
+          "rerank_score"
+        ],
+        "examples": [
+          {
+            "chunk": {
+              "user_id": "00000000-0000-4000-8000-000000000001",
+              "kb_id": "00000000-0000-4000-8000-000000000002",
+              "doc_id": "00000000-0000-4000-8000-000000000003",
+              "chunk_id": "00000000-0000-4000-8000-000000000004",
+              "chunk_index": 0,
+              "text": "RRF 根据候选片段在各路结果中的名次融合排序。",
+              "source": "检索笔记.pdf",
+              "page": 2
+            },
+            "rrf_score": 0.032,
+            "rerank_score": 0.94
+          }
+        ]
+      },
+      "LocalSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "local"
+            ]
+          },
+          "ref": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "doc_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chunk_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "excerpt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "type",
+          "ref",
+          "doc_id",
+          "chunk_id",
+          "source",
+          "page",
+          "excerpt"
+        ],
+        "examples": [
+          {
+            "type": "local",
+            "ref": 1,
+            "doc_id": "00000000-0000-4000-8000-000000000003",
+            "chunk_id": "00000000-0000-4000-8000-000000000004",
+            "source": "检索笔记.pdf",
+            "page": 2,
+            "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+          }
+        ]
+      },
+      "WebSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "web"
+            ]
+          },
+          "ref": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "ref",
+          "title",
+          "url",
+          "summary"
+        ],
+        "examples": [
+          {
+            "type": "web",
+            "ref": 2,
+            "title": "融合排序演示",
+            "url": "https://example.org/rrf",
+            "summary": "演示数据，RRF 使用排名。"
+          }
+        ]
+      },
+      "Source": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LocalSource"
+          },
+          {
+            "$ref": "#/components/schemas/WebSource"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "local": "#/components/schemas/LocalSource",
+            "web": "#/components/schemas/WebSource"
+          }
+        },
+        "examples": [
+          {
+            "type": "local",
+            "ref": 1,
+            "doc_id": "00000000-0000-4000-8000-000000000003",
+            "chunk_id": "00000000-0000-4000-8000-000000000004",
+            "source": "检索笔记.pdf",
+            "page": 2,
+            "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+          }
+        ]
+      },
+      "ConversationInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "kb_id",
+          "title"
+        ],
+        "examples": [
+          {
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "title": "检索练习"
+          }
+        ]
+      },
+      "Conversation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "user_id",
+          "kb_id",
+          "conversation_id",
+          "title",
+          "created_at",
+          "updated_at"
+        ],
+        "examples": [
+          {
+            "user_id": "00000000-0000-4000-8000-000000000001",
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "conversation_id": "00000000-0000-4000-8000-000000000005",
+            "title": "检索练习",
+            "created_at": "2026-12-22T02:00:00.000Z",
+            "updated_at": "2026-12-22T02:00:00.000Z"
+          }
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "hybrid"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "message_id",
+          "seq",
+          "role",
+          "mode",
+          "content",
+          "sources",
+          "warnings",
+          "created_at"
+        ],
+        "examples": [
+          {
+            "conversation_id": "00000000-0000-4000-8000-000000000005",
+            "message_id": "00000000-0000-4000-8000-000000000006",
+            "seq": 2,
+            "role": "assistant",
+            "mode": "hybrid",
+            "content": "RRF 按名次融合结果[1][2]。",
+            "sources": [
+              {
+                "type": "local",
+                "ref": 1,
+                "doc_id": "00000000-0000-4000-8000-000000000003",
+                "chunk_id": "00000000-0000-4000-8000-000000000004",
+                "source": "检索笔记.pdf",
+                "page": 2,
+                "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+              },
+              {
+                "type": "web",
+                "ref": 2,
+                "title": "融合排序演示",
+                "url": "https://example.org/rrf",
+                "summary": "演示数据，RRF 使用排名。"
+              }
+            ],
+            "warnings": [],
+            "created_at": "2026-12-22T02:00:00.000Z"
+          }
+        ]
+      },
+      "ChatInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "hybrid"
+            ]
+          }
+        },
+        "required": [
+          "kb_id",
+          "conversation_id",
+          "question",
+          "mode"
+        ],
+        "examples": [
+          {
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "conversation_id": "00000000-0000-4000-8000-000000000005",
+            "question": "RRF 如何融合结果？",
+            "mode": "hybrid"
+          }
+        ]
+      },
+      "AnalyzeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "doc_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "kb_id",
+          "doc_id"
+        ],
+        "examples": [
+          {
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "doc_id": "00000000-0000-4000-8000-000000000003"
+          }
+        ]
+      },
+      "Analysis": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "doc_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "kb_id",
+          "doc_id",
+          "summary",
+          "keywords",
+          "key_points"
+        ],
+        "examples": [
+          {
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "doc_id": "00000000-0000-4000-8000-000000000003",
+            "summary": "介绍 RRF。",
+            "keywords": [
+              "RRF"
+            ],
+            "key_points": [
+              "按排名融合"
+            ]
+          }
+        ]
+      },
+      "ReportInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "topic": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "hybrid"
+            ]
+          }
+        },
+        "required": [
+          "kb_id",
+          "topic",
+          "mode"
+        ],
+        "examples": [
+          {
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "topic": "融合排序",
+            "mode": "local"
+          }
+        ]
+      },
+      "Report": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "report_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "topic": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "hybrid"
+            ]
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kb_id",
+          "report_id",
+          "topic",
+          "mode",
+          "markdown",
+          "sources",
+          "warnings",
+          "created_at"
+        ],
+        "examples": [
+          {
+            "kb_id": "00000000-0000-4000-8000-000000000002",
+            "topic": "融合排序",
+            "mode": "local",
+            "report_id": "00000000-0000-4000-8000-000000000007",
+            "markdown": "# 融合排序\n\n按名次融合[1]。\n\n## 参考来源\n[1] 检索笔记.pdf，第 2 页",
+            "sources": [
+              {
+                "type": "local",
+                "ref": 1,
+                "doc_id": "00000000-0000-4000-8000-000000000003",
+                "chunk_id": "00000000-0000-4000-8000-000000000004",
+                "source": "检索笔记.pdf",
+                "page": 2,
+                "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+              }
+            ],
+            "warnings": [],
+            "created_at": "2026-12-22T02:00:00.000Z"
+          }
+        ]
+      },
+      "Deleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "const": true
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "examples": [
+          {
+            "deleted": true
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "examples": [
+          {
+            "code": "NOT_FOUND",
+            "message": "资源不存在或不可访问",
+            "request_id": "00000000-0000-4000-8000-000000000008"
+          }
+        ]
+      },
+      "Delta": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "examples": [
+          {
+            "text": "RRF 按名次融合结果[1][2]。"
+          }
+        ]
+      },
+      "Sources": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sources",
+          "warnings"
+        ],
+        "examples": [
+          {
+            "sources": [
+              {
+                "type": "local",
+                "ref": 1,
+                "doc_id": "00000000-0000-4000-8000-000000000003",
+                "chunk_id": "00000000-0000-4000-8000-000000000004",
+                "source": "检索笔记.pdf",
+                "page": 2,
+                "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
+              },
+              {
+                "type": "web",
+                "ref": 2,
+                "title": "融合排序演示",
+                "url": "https://example.org/rrf",
+                "summary": "演示数据，RRF 使用排名。"
+              }
+            ],
+            "warnings": []
+          }
+        ]
+      },
+      "Done": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "message_id",
+          "conversation_id",
+          "request_id"
+        ],
+        "examples": [
+          {
+            "message_id": "00000000-0000-4000-8000-000000000006",
+            "conversation_id": "00000000-0000-4000-8000-000000000005",
+            "request_id": "00000000-0000-4000-8000-000000000008"
+          }
+        ]
+      }
+    }
+  },
+  "x-sse-events": {
+    "delta": {
+      "$ref": "#/components/schemas/Delta"
+    },
+    "sources": {
+      "$ref": "#/components/schemas/Sources"
+    },
+    "done": {
+      "$ref": "#/components/schemas/Done"
+    },
+    "error": {
+      "$ref": "#/components/schemas/Error"
+    }
+  }
+}
