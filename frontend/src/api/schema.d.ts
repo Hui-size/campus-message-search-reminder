@@ -265,6 +265,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/message-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询会话来源 */
+        get: operations["listMessageSources"];
+        put?: never;
+        /** 创建会话来源 */
+        post: operations["createMessageSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 导入聊天记录，文本和 UTF-8 TXT 二选一，最多 2 MiB */
+        post: operations["importChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按会话、作者和左闭右开时间范围读取原消息 */
+        get: operations["listChatMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-messages/{msg_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取同一会话的前后文 */
+        get: operations["messageContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/task-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 生成只读待办建议 */
+        post: operations["suggestTasks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询待办，时间范围按截止时间筛选 */
+        get: operations["listReminders"];
+        put?: never;
+        /** 确认待办 */
+        post: operations["confirmReminder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reminders/{reminder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 按版本编辑、已读、完成或取消 */
+        patch: operations["updateReminder"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -424,6 +545,7 @@ export interface components {
             chunk: components["schemas"]["Chunk"];
             rrf_score: number;
             rerank_score: number;
+            chat?: components["schemas"]["ChatSource"];
         };
         /**
          * @example {
@@ -483,7 +605,7 @@ export interface components {
          *       "excerpt": "RRF 根据候选片段在各路结果中的名次融合排序。"
          *     }
          */
-        Source: components["schemas"]["LocalSource"] | components["schemas"]["WebSource"];
+        Source: components["schemas"]["LocalSource"] | components["schemas"]["WebSource"] | components["schemas"]["ChatSource"];
         /**
          * @example {
          *       "kb_id": "00000000-0000-4000-8000-000000000002",
@@ -571,6 +693,18 @@ export interface components {
          *       "question": "RRF 如何融合结果？",
          *       "mode": "hybrid"
          *     }
+         * @example {
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "conversation_id": "00000000-0000-4000-8000-000000000005",
+         *       "question": "RRF 如何融合结果？",
+         *       "mode": "local",
+         *       "filters": {
+         *         "source_id": "00000000-0000-4000-8000-000000000020",
+         *         "sender": "张老师",
+         *         "start_at": "2026-12-22T00:00:00+08:00",
+         *         "end_at": "2026-12-23T00:00:00+08:00"
+         *       }
+         *     }
          */
         ChatInput: {
             /** Format: uuid */
@@ -580,19 +714,36 @@ export interface components {
             question: string;
             /** @enum {string} */
             mode: "local" | "hybrid";
+            filters?: components["schemas"]["ChatFilters"];
         };
         /**
          * @example {
          *       "kb_id": "00000000-0000-4000-8000-000000000002",
          *       "doc_id": "00000000-0000-4000-8000-000000000003"
          *     }
+         * @example {
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "source_id": "00000000-0000-4000-8000-000000000020"
+         *     }
          */
         AnalyzeInput: {
             /** Format: uuid */
             kb_id: string;
             /** Format: uuid */
+            doc_id?: string;
+            /** Format: uuid */
+            source_id?: string;
+            /** Format: date-time */
+            start_at?: string;
+            /** Format: date-time */
+            end_at?: string;
+        } & ({
+            /** Format: uuid */
             doc_id: string;
-        };
+        } | {
+            /** Format: uuid */
+            source_id: string;
+        });
         /**
          * @example {
          *       "kb_id": "00000000-0000-4000-8000-000000000002",
@@ -610,16 +761,30 @@ export interface components {
             /** Format: uuid */
             kb_id: string;
             /** Format: uuid */
-            doc_id: string;
+            doc_id?: string;
             summary: string;
             keywords: string[];
             key_points: string[];
-        };
+            /** Format: uuid */
+            source_id?: string;
+        } & ({
+            /** Format: uuid */
+            doc_id: string;
+        } | {
+            /** Format: uuid */
+            source_id: string;
+        });
         /**
          * @example {
          *       "kb_id": "00000000-0000-4000-8000-000000000002",
          *       "topic": "融合排序",
          *       "mode": "local"
+         *     }
+         * @example {
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "source_id": "00000000-0000-4000-8000-000000000020",
+         *       "mode": "local",
+         *       "topic": "周报"
          *     }
          */
         ReportInput: {
@@ -628,6 +793,12 @@ export interface components {
             topic: string;
             /** @enum {string} */
             mode: "local" | "hybrid";
+            /** Format: uuid */
+            source_id?: string;
+            /** Format: date-time */
+            start_at?: string;
+            /** Format: date-time */
+            end_at?: string;
         };
         /**
          * @example {
@@ -664,6 +835,12 @@ export interface components {
             warnings: string[];
             /** Format: date-time */
             created_at: string;
+            /** Format: uuid */
+            source_id?: string;
+            /** Format: date-time */
+            start_at?: string;
+            /** Format: date-time */
+            end_at?: string;
         };
         /**
          * @example {
@@ -717,6 +894,23 @@ export interface components {
          *       ],
          *       "warnings": []
          *     }
+         * @example {
+         *       "sources": [
+         *         {
+         *           "type": "chat",
+         *           "ref": 1,
+         *           "source_id": "00000000-0000-4000-8000-000000000020",
+         *           "source": "软件工程课程群",
+         *           "msg_id": "00000000-0000-4000-8000-000000000021",
+         *           "doc_id": "00000000-0000-4000-8000-000000000022",
+         *           "chunk_id": "00000000-0000-4000-8000-000000000023",
+         *           "sender": "张老师",
+         *           "sent_at": "2026-12-22T09:00:00+08:00",
+         *           "excerpt": "蓝组报告改到 12 月 28 日 18:00 截止，提交方式不变。"
+         *         }
+         *       ],
+         *       "warnings": []
+         *     }
          */
         Sources: {
             sources: components["schemas"]["Source"][];
@@ -737,6 +931,330 @@ export interface components {
             /** Format: uuid */
             request_id: string;
         };
+        /**
+         * @example {
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "name": "软件工程课程群",
+         *       "kind": "group",
+         *       "timezone": "Asia/Shanghai"
+         *     }
+         */
+        MessageSourceInput: {
+            /** Format: uuid */
+            kb_id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "group" | "direct";
+            /** @enum {string} */
+            timezone?: "Asia/Shanghai";
+        };
+        /**
+         * @example {
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "name": "软件工程课程群",
+         *       "kind": "group",
+         *       "timezone": "Asia/Shanghai",
+         *       "source_id": "00000000-0000-4000-8000-000000000020",
+         *       "user_id": "00000000-0000-4000-8000-000000000001",
+         *       "doc_ids": [
+         *         "00000000-0000-4000-8000-000000000022"
+         *       ]
+         *     }
+         */
+        MessageSource: {
+            /** Format: uuid */
+            kb_id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "group" | "direct";
+            /** @enum {string} */
+            timezone: "Asia/Shanghai";
+            /** Format: uuid */
+            source_id: string;
+            /** Format: uuid */
+            user_id: string;
+            doc_ids?: string[];
+        };
+        /**
+         * @example {
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "source_id": "00000000-0000-4000-8000-000000000020",
+         *       "user_id": "00000000-0000-4000-8000-000000000001",
+         *       "doc_id": "00000000-0000-4000-8000-000000000022",
+         *       "msg_id": "00000000-0000-4000-8000-000000000021",
+         *       "seq": 4,
+         *       "sender": "张老师",
+         *       "sent_at": "2026-12-22T09:00:00+08:00",
+         *       "body": "蓝组报告改到 12 月 28 日 18:00 截止，提交方式不变。"
+         *     }
+         */
+        ChatMessage: {
+            /** Format: uuid */
+            kb_id: string;
+            /** Format: uuid */
+            source_id: string;
+            /** Format: uuid */
+            user_id: string;
+            /** Format: uuid */
+            doc_id: string;
+            /** Format: uuid */
+            msg_id: string;
+            seq: number;
+            sender: string;
+            /** Format: date-time */
+            sent_at: string;
+            body: string;
+        };
+        /**
+         * @example {
+         *       "focus_id": "00000000-0000-4000-8000-000000000021",
+         *       "messages": [
+         *         {
+         *           "kb_id": "00000000-0000-4000-8000-000000000002",
+         *           "source_id": "00000000-0000-4000-8000-000000000020",
+         *           "user_id": "00000000-0000-4000-8000-000000000001",
+         *           "doc_id": "00000000-0000-4000-8000-000000000022",
+         *           "msg_id": "00000000-0000-4000-8000-000000000021",
+         *           "seq": 4,
+         *           "sender": "张老师",
+         *           "sent_at": "2026-12-22T09:00:00+08:00",
+         *           "body": "蓝组报告改到 12 月 28 日 18:00 截止，提交方式不变。"
+         *         }
+         *       ]
+         *     }
+         */
+        ChatContext: {
+            /** Format: uuid */
+            focus_id: string;
+            messages: components["schemas"]["ChatMessage"][];
+        };
+        /**
+         * @example {
+         *       "user_id": "00000000-0000-4000-8000-000000000001",
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "doc_id": "00000000-0000-4000-8000-000000000022",
+         *       "chunk_id": "00000000-0000-4000-8000-000000000023",
+         *       "msg_id": "00000000-0000-4000-8000-000000000021",
+         *       "position": 0
+         *     }
+         */
+        ChunkMessage: {
+            /** Format: uuid */
+            user_id: string;
+            /** Format: uuid */
+            kb_id: string;
+            /** Format: uuid */
+            doc_id: string;
+            /** Format: uuid */
+            chunk_id: string;
+            /** Format: uuid */
+            msg_id: string;
+            position: number;
+        };
+        /**
+         * @example {
+         *       "source_id": "00000000-0000-4000-8000-000000000020",
+         *       "sender": "张老师",
+         *       "start_at": "2026-12-22T00:00:00+08:00",
+         *       "end_at": "2026-12-23T00:00:00+08:00"
+         *     }
+         */
+        ChatFilters: {
+            /** Format: uuid */
+            source_id: string;
+            sender?: string;
+            /** Format: date-time */
+            start_at?: string;
+            /** Format: date-time */
+            end_at?: string;
+        };
+        /**
+         * @example {
+         *       "type": "chat",
+         *       "ref": 1,
+         *       "source_id": "00000000-0000-4000-8000-000000000020",
+         *       "source": "软件工程课程群",
+         *       "msg_id": "00000000-0000-4000-8000-000000000021",
+         *       "doc_id": "00000000-0000-4000-8000-000000000022",
+         *       "chunk_id": "00000000-0000-4000-8000-000000000023",
+         *       "sender": "张老师",
+         *       "sent_at": "2026-12-22T09:00:00+08:00",
+         *       "excerpt": "蓝组报告改到 12 月 28 日 18:00 截止，提交方式不变。"
+         *     }
+         */
+        ChatSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "chat";
+            ref: number;
+            /** Format: uuid */
+            source_id: string;
+            source: string;
+            /** Format: uuid */
+            msg_id: string;
+            /** Format: uuid */
+            doc_id: string;
+            /** Format: uuid */
+            chunk_id: string;
+            sender: string;
+            /** Format: date-time */
+            sent_at: string;
+            excerpt: string;
+        };
+        /**
+         * @example {
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "source_id": "00000000-0000-4000-8000-000000000020",
+         *       "msg_ids": [
+         *         "00000000-0000-4000-8000-000000000021"
+         *       ]
+         *     }
+         */
+        SuggestionInput: {
+            /** Format: uuid */
+            kb_id: string;
+            /** Format: uuid */
+            source_id: string;
+            msg_ids: string[];
+        };
+        /**
+         * @example {
+         *       "title": "提交蓝组项目报告",
+         *       "assignee": "蓝组",
+         *       "location": "学习通",
+         *       "evidence_ids": [
+         *         "00000000-0000-4000-8000-000000000021"
+         *       ],
+         *       "due_at": null,
+         *       "remind_at": null,
+         *       "needs_review": true,
+         *       "reason": "请核对改期通知"
+         *     }
+         */
+        Suggestion: {
+            title: string;
+            assignee: string;
+            location: string;
+            evidence_ids: string[];
+            due_at: string | null;
+            remind_at: string | null;
+            needs_review: boolean;
+            reason: string;
+        };
+        /**
+         * @example {
+         *       "title": "提交蓝组项目报告",
+         *       "assignee": "蓝组",
+         *       "location": "学习通",
+         *       "evidence_ids": [
+         *         "00000000-0000-4000-8000-000000000021"
+         *       ],
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "request_id": "00000000-0000-4000-8000-000000000024",
+         *       "due_at": "2026-12-28T18:00:00+08:00",
+         *       "remind_at": "2026-12-28T17:00:00+08:00"
+         *     }
+         */
+        ReminderInput: {
+            title: string;
+            assignee?: string;
+            location?: string;
+            evidence_ids: string[];
+            /** Format: uuid */
+            kb_id: string;
+            /** Format: uuid */
+            request_id: string;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: date-time */
+            remind_at: string;
+            confirm_past?: boolean;
+        };
+        /**
+         * @example {
+         *       "title": "提交蓝组项目报告",
+         *       "assignee": "蓝组",
+         *       "location": "学习通",
+         *       "evidence_ids": [
+         *         "00000000-0000-4000-8000-000000000021"
+         *       ],
+         *       "kb_id": "00000000-0000-4000-8000-000000000002",
+         *       "request_id": "00000000-0000-4000-8000-000000000024",
+         *       "due_at": "2026-12-28T18:00:00+08:00",
+         *       "remind_at": "2026-12-28T17:00:00+08:00",
+         *       "reminder_id": "00000000-0000-4000-8000-000000000025",
+         *       "version": 1,
+         *       "status": "pending",
+         *       "read_at": null,
+         *       "is_due": false,
+         *       "overdue": false,
+         *       "source_missing": false
+         *     }
+         */
+        Reminder: {
+            title: string;
+            assignee: string;
+            location: string;
+            evidence_ids: string[];
+            /** Format: uuid */
+            kb_id: string;
+            /** Format: uuid */
+            request_id: string;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: date-time */
+            remind_at: string;
+            /** Format: uuid */
+            reminder_id: string;
+            version: number;
+            /** @enum {string} */
+            status: "pending" | "completed" | "cancelled";
+            read_at: string | null;
+            is_due: boolean;
+            overdue: boolean;
+            source_missing: boolean;
+        };
+        /**
+         * @example {
+         *       "version": 1,
+         *       "status": "completed"
+         *     }
+         */
+        ReminderPatch: {
+            version: number;
+            title?: string;
+            assignee?: string;
+            location?: string;
+            /** Format: date-time */
+            due_at?: string;
+            /** Format: date-time */
+            remind_at?: string;
+            /** @enum {string} */
+            status?: "completed" | "cancelled";
+            /** @constant */
+            read?: true;
+            confirm_past?: boolean;
+        } & ({
+            title: string;
+        } | {
+            assignee: string;
+        } | {
+            location: string;
+        } | {
+            /** Format: date-time */
+            due_at: string;
+        } | {
+            /** Format: date-time */
+            remind_at: string;
+        } | {
+            /** @enum {string} */
+            status: "completed" | "cancelled";
+        } | {
+            /** @constant */
+            read: true;
+        });
     };
     responses: never;
     parameters: never;
@@ -2106,6 +2624,723 @@ export interface operations {
                      *     [1] 检索笔记.pdf，第 2 页
                      */
                     "text/markdown": string;
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listMessageSources: {
+        parameters: {
+            query: {
+                kb_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查询会话来源 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": [
+                     *         {
+                     *           "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *           "name": "软件工程课程群",
+                     *           "kind": "group",
+                     *           "timezone": "Asia/Shanghai",
+                     *           "source_id": "00000000-0000-4000-8000-000000000020",
+                     *           "user_id": "00000000-0000-4000-8000-000000000001",
+                     *           "doc_ids": [
+                     *             "00000000-0000-4000-8000-000000000022"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["MessageSource"][];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createMessageSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "kb_id": "00000000-0000-4000-8000-000000000002",
+                 *       "name": "软件工程课程群",
+                 *       "kind": "group",
+                 *       "timezone": "Asia/Shanghai"
+                 *     }
+                 */
+                "application/json": components["schemas"]["MessageSourceInput"];
+            };
+        };
+        responses: {
+            /** @description 创建会话来源 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *         "name": "软件工程课程群",
+                     *         "kind": "group",
+                     *         "timezone": "Asia/Shanghai",
+                     *         "source_id": "00000000-0000-4000-8000-000000000020",
+                     *         "user_id": "00000000-0000-4000-8000-000000000001",
+                     *         "doc_ids": [
+                     *           "00000000-0000-4000-8000-000000000022"
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["MessageSource"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    importChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: uuid */
+                    kb_id: string;
+                    /** Format: uuid */
+                    source_id: string;
+                    text?: string;
+                    /** Format: binary */
+                    file?: string;
+                } & (unknown | unknown);
+            };
+        };
+        responses: {
+            /** @description 导入聊天记录，文本和 UTF-8 TXT 二选一，最多 2 MiB */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "user_id": "00000000-0000-4000-8000-000000000001",
+                     *         "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *         "doc_id": "00000000-0000-4000-8000-000000000022",
+                     *         "filename": "聊天记录 · 软件工程课程群.txt",
+                     *         "size_bytes": 4096,
+                     *         "status": "pending",
+                     *         "error_code": null,
+                     *         "error_message": null,
+                     *         "created_at": "2026-12-22T02:00:00.000Z",
+                     *         "updated_at": "2026-12-22T02:00:00.000Z"
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Document"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listChatMessages: {
+        parameters: {
+            query: {
+                kb_id: string;
+                source_id: string;
+                sender?: string;
+                start_at?: string;
+                end_at?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按会话、作者和左闭右开时间范围读取原消息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": [
+                     *         {
+                     *           "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *           "source_id": "00000000-0000-4000-8000-000000000020",
+                     *           "user_id": "00000000-0000-4000-8000-000000000001",
+                     *           "doc_id": "00000000-0000-4000-8000-000000000022",
+                     *           "msg_id": "00000000-0000-4000-8000-000000000021",
+                     *           "seq": 4,
+                     *           "sender": "张老师",
+                     *           "sent_at": "2026-12-22T09:00:00+08:00",
+                     *           "body": "蓝组报告改到 12 月 28 日 18:00 截止，提交方式不变。"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["ChatMessage"][];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    messageContext: {
+        parameters: {
+            query: {
+                kb_id: string;
+                source_id: string;
+                radius?: number;
+            };
+            header?: never;
+            path: {
+                msg_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取同一会话的前后文 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "focus_id": "00000000-0000-4000-8000-000000000021",
+                     *         "messages": [
+                     *           {
+                     *             "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *             "source_id": "00000000-0000-4000-8000-000000000020",
+                     *             "user_id": "00000000-0000-4000-8000-000000000001",
+                     *             "doc_id": "00000000-0000-4000-8000-000000000022",
+                     *             "msg_id": "00000000-0000-4000-8000-000000000021",
+                     *             "seq": 4,
+                     *             "sender": "张老师",
+                     *             "sent_at": "2026-12-22T09:00:00+08:00",
+                     *             "body": "蓝组报告改到 12 月 28 日 18:00 截止，提交方式不变。"
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["ChatContext"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    suggestTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "kb_id": "00000000-0000-4000-8000-000000000002",
+                 *       "source_id": "00000000-0000-4000-8000-000000000020",
+                 *       "msg_ids": [
+                 *         "00000000-0000-4000-8000-000000000021"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["SuggestionInput"];
+            };
+        };
+        responses: {
+            /** @description 生成只读待办建议 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": [
+                     *         {
+                     *           "title": "提交蓝组项目报告",
+                     *           "assignee": "蓝组",
+                     *           "location": "学习通",
+                     *           "evidence_ids": [
+                     *             "00000000-0000-4000-8000-000000000021"
+                     *           ],
+                     *           "due_at": null,
+                     *           "remind_at": null,
+                     *           "needs_review": true,
+                     *           "reason": "请核对改期通知"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Suggestion"][];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listReminders: {
+        parameters: {
+            query: {
+                kb_id: string;
+                status?: "pending" | "completed" | "cancelled";
+                view?: "due";
+                start_at?: string;
+                end_at?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查询待办，时间范围按截止时间筛选 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": [
+                     *         {
+                     *           "title": "提交蓝组项目报告",
+                     *           "assignee": "蓝组",
+                     *           "location": "学习通",
+                     *           "evidence_ids": [
+                     *             "00000000-0000-4000-8000-000000000021"
+                     *           ],
+                     *           "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *           "request_id": "00000000-0000-4000-8000-000000000024",
+                     *           "due_at": "2026-12-28T18:00:00+08:00",
+                     *           "remind_at": "2026-12-28T17:00:00+08:00",
+                     *           "reminder_id": "00000000-0000-4000-8000-000000000025",
+                     *           "version": 1,
+                     *           "status": "pending",
+                     *           "read_at": null,
+                     *           "is_due": false,
+                     *           "overdue": false,
+                     *           "source_missing": false
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Reminder"][];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    confirmReminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "title": "提交蓝组项目报告",
+                 *       "assignee": "蓝组",
+                 *       "location": "学习通",
+                 *       "evidence_ids": [
+                 *         "00000000-0000-4000-8000-000000000021"
+                 *       ],
+                 *       "kb_id": "00000000-0000-4000-8000-000000000002",
+                 *       "request_id": "00000000-0000-4000-8000-000000000024",
+                 *       "due_at": "2026-12-28T18:00:00+08:00",
+                 *       "remind_at": "2026-12-28T17:00:00+08:00"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReminderInput"];
+            };
+        };
+        responses: {
+            /** @description 相同请求重放 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "title": "提交蓝组项目报告",
+                     *         "assignee": "蓝组",
+                     *         "location": "学习通",
+                     *         "evidence_ids": [
+                     *           "00000000-0000-4000-8000-000000000021"
+                     *         ],
+                     *         "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *         "request_id": "00000000-0000-4000-8000-000000000024",
+                     *         "due_at": "2026-12-28T18:00:00+08:00",
+                     *         "remind_at": "2026-12-28T17:00:00+08:00",
+                     *         "reminder_id": "00000000-0000-4000-8000-000000000025",
+                     *         "version": 1,
+                     *         "status": "pending",
+                     *         "read_at": null,
+                     *         "is_due": false,
+                     *         "overdue": false,
+                     *         "source_missing": false
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Reminder"];
+                    };
+                };
+            };
+            /** @description 确认待办 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "title": "提交蓝组项目报告",
+                     *         "assignee": "蓝组",
+                     *         "location": "学习通",
+                     *         "evidence_ids": [
+                     *           "00000000-0000-4000-8000-000000000021"
+                     *         ],
+                     *         "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *         "request_id": "00000000-0000-4000-8000-000000000024",
+                     *         "due_at": "2026-12-28T18:00:00+08:00",
+                     *         "remind_at": "2026-12-28T17:00:00+08:00",
+                     *         "reminder_id": "00000000-0000-4000-8000-000000000025",
+                     *         "version": 1,
+                     *         "status": "pending",
+                     *         "read_at": null,
+                     *         "is_due": false,
+                     *         "overdue": false,
+                     *         "source_missing": false
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Reminder"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateReminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 1,
+                 *       "status": "completed"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReminderPatch"];
+            };
+        };
+        responses: {
+            /** @description 按版本编辑、已读、完成或取消 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "title": "提交蓝组项目报告",
+                     *         "assignee": "蓝组",
+                     *         "location": "学习通",
+                     *         "evidence_ids": [
+                     *           "00000000-0000-4000-8000-000000000021"
+                     *         ],
+                     *         "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *         "request_id": "00000000-0000-4000-8000-000000000024",
+                     *         "due_at": "2026-12-28T18:00:00+08:00",
+                     *         "remind_at": "2026-12-28T17:00:00+08:00",
+                     *         "reminder_id": "00000000-0000-4000-8000-000000000025",
+                     *         "version": 1,
+                     *         "status": "pending",
+                     *         "read_at": null,
+                     *         "is_due": false,
+                     *         "overdue": false,
+                     *         "source_missing": false
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Reminder"];
+                    };
                 };
             };
             /** @description 错误码和 HTTP 状态见接口规范 */

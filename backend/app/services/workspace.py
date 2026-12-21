@@ -1,18 +1,47 @@
 from app.agent.workflow import AgentService
+from app.contracts import ContractError
+from app.core.config import now
 from app.db.memory import MemoryRepository
 from app.documents.pipeline import DocumentService
 from app.rag.qa import RagService
-from app.contracts import ContractError
-from app.core.config import now
+from app.services.inbox import Inbox
+from app.services.reminders import Reminders
 
 
 class Workspace:
-    def __init__(self, username):
+    def __init__(self, username, *, rag_factory=RagService):
         self.repo = MemoryRepository(username)
-        self.rag = RagService(self.repo)
+        self.inbox = Inbox(self.repo)
+        self.rag = rag_factory(self.repo, self.inbox)
+        self.turn_filters = {}
         self.documents = DocumentService(self.repo, self.rag)
-        self.agent = AgentService(self.rag, self.documents)
+        self.agent = AgentService(self.rag, self.documents, self.inbox)
         self.busy = set()
+        self.reminders = Reminders(self.inbox)
+
+    def import_chat(self, kb, source, text):
+        doc = self.inbox.import_text(kb, source, text, pending=True)
+        self.index_chat(doc["doc_id"])
+        return doc
+
+    def index_chat(self, doc_id):
+        key = self.repo.key(doc_id)
+        stored = self.repo.docs[doc_id]
+        stored.update(status="indexing", error_code=None, error_message=None)
+        try:
+            chunks = self.inbox.batch_chunks(key)
+            count = self.rag.index_documents(key, chunks)
+            if count != len(chunks):
+                raise ContractError("INDEX_UNAVAILABLE", "聊天分块写入数量不一致")
+        except ContractError as exc:
+            stored.update(
+                status="failed",
+                error_code=exc.code,
+                error_message=exc.message,
+                updated_at=now(),
+            )
+            raise
+        stored.update(status="ready", updated_at=now())
 
     def process(self, key):
         doc = self.repo.docs[key["doc_id"]]
@@ -25,5 +54,9 @@ class Workspace:
         doc.update(updated_at=now())
 
     def remove(self, doc_id):
-        self.documents.purge(self.repo.key(doc_id))
+        if doc_id in self.inbox.batches:
+            self.rag.delete_document(self.repo.key(doc_id))
+            self.inbox.remove(doc_id)
+        else:
+            self.documents.purge(self.repo.key(doc_id))
         del self.repo.docs[doc_id]

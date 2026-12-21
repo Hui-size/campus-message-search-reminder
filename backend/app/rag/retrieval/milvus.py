@@ -86,30 +86,43 @@ class MilvusIndex:
         self.ensure()
         self.client.delete(self.name, filter=condition, timeout=30)
 
-    def search(self, scope, documents, vector):
-        if not documents:
+    def search(self, scope, documents, vector, *, allowed=None):
+        if not documents or (allowed is not None and not allowed):
             return []
-        condition = (
-            owner(scope)
-            + " and doc_id in ["
-            + ",".join(literal(d) for d in sorted(documents))
-            + "]"
-        )
         self.ensure()
-        result = self.client.search(
-            self.name,
-            data=[vector],
-            filter=condition,
-            limit=10,
-            search_params={"metric_type": "L2", "params": {}},
-            consistency_level="Strong",
-            output_fields=["doc_id"],
-            timeout=15,
-        )
-        return [
-            (
-                row["chunk_id"] if "chunk_id" in row else row["id"],
-                row["entity"]["doc_id"],
+        # Bound expression size. Every batch returns its own top 10 by L2 distance.
+        ids = sorted(allowed if allowed is not None else documents)
+        matches = []
+        for start in range(0, len(ids), 256):
+            batch = ids[start : start + 256]
+            docs = (
+                sorted({allowed[cid] for cid in batch})
+                if allowed is not None
+                else batch
             )
-            for row in result[0]
-        ]
+            if not set(docs).issubset(documents):
+                raise ValueError("Invalid document scope")
+            condition = (
+                owner(scope) + " and doc_id in [" + ",".join(map(literal, docs)) + "]"
+            )
+            if allowed is not None:
+                condition += " and chunk_id in [" + ",".join(map(literal, batch)) + "]"
+            result = self.client.search(
+                self.name,
+                data=[vector],
+                filter=condition,
+                limit=10,
+                search_params={"metric_type": "L2", "params": {}},
+                consistency_level="Strong",
+                output_fields=["doc_id"],
+                timeout=15,
+            )
+            for row in result[0]:
+                cid = row["chunk_id"] if "chunk_id" in row else row["id"]
+                doc = row["entity"]["doc_id"]
+                if doc in docs and (
+                    allowed is None or (cid in batch and allowed[cid] == doc)
+                ):
+                    matches.append((float(row.get("distance", 0)), cid, doc))
+        matches.sort(key=lambda item: item[0])
+        return [(cid, doc) for _, cid, doc in matches[:10]]

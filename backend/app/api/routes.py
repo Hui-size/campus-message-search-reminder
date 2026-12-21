@@ -4,14 +4,16 @@ import secrets
 from hashlib import scrypt
 from time import monotonic
 from uuid import UUID
-from fastapi import APIRouter, Request, Depends, UploadFile, Form
-from fastapi.responses import StreamingResponse, Response
+
+from fastapi import APIRouter, Depends, Form, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from jsonschema import Draft202012Validator, FormatChecker
-from app.core.config import SPEC, uid, now
-from app.db.memory import require
-from app.services.workspace import Workspace
-from app.rag.qa import local_evidence
+
 from app.contracts import ContractError
+from app.core.config import SPEC, now, uid
+from app.db.memory import require
+from app.rag.qa import local_evidence
+from app.services.workspace import Workspace
 
 router = APIRouter(prefix="/api")
 accounts, tokens = {}, {}
@@ -23,13 +25,20 @@ def ok(data):
 
 def body(name):
     validator = Draft202012Validator(
-        SPEC["components"]["schemas"][name], format_checker=FormatChecker()
+        {
+            "components": SPEC["components"],
+            "allOf": [SPEC["components"]["schemas"][name]],
+        },
+        format_checker=FormatChecker(),
     )
 
     def parse(payload: dict):
         require(
             validator.is_valid(payload)
-            and all(not isinstance(v, str) or v.strip() for v in payload.values()),
+            and all(
+                not isinstance(v, str) or v.strip() or k in {"assignee", "location"}
+                for k, v in payload.items()
+            ),
             "VALIDATION_ERROR",
             "请检查输入字段和长度",
         )
@@ -127,6 +136,14 @@ async def kb(kb_id: UUID, w=auth):
 
 def available(w, k):
     require(
+        not any(
+            d["kb_id"] == k and d["status"] in ("pending", "indexing", "parsing")
+            for d in w.repo.docs.values()
+        ),
+        "BUSY",
+        "资料处理中，请稍后再试",
+    )
+    require(
         not any(w.repo.chats[i]["kb_id"] == k for i in w.busy),
         "BUSY",
         "生成中，请稍后再试",
@@ -144,8 +161,11 @@ async def delete_kb(kb_id: UUID, w=auth):
     for table in (w.repo.chats, w.repo.reports):
         for i, d in list(table.items()):
             if d["kb_id"] == k:
-                w.repo.messages.pop(i, None)
+                for turn in w.repo.messages.pop(i, []):
+                    w.turn_filters.pop(turn["message_id"], None)
                 del table[i]
+    w.inbox.clear(k)
+    w.reminders.clear(k)
     del w.repo.kbs[k]
     return ok({"deleted": True})
 
@@ -187,12 +207,25 @@ async def document(doc_id: UUID, w=auth):
     return ok(w.repo.docs[str(doc_id)])
 
 
+async def run_index(w, doc_id):
+    try:
+        await asyncio.to_thread(w.index_chat, doc_id)
+    except ContractError:
+        # 202 acknowledges receipt. The document endpoint exposes the stored error.
+        if w.repo.docs.get(doc_id, {}).get("status") != "failed":
+            raise
+
+
 @router.post("/documents/{doc_id}/retry", status_code=202)
 async def retry(doc_id: UUID, w=auth):
     key = w.repo.key(str(doc_id))
     doc = w.repo.docs[str(doc_id)]
     require(doc["status"] == "failed", "DOC_NOT_READY", "仅可重试失败文档")
-    w.process(key)
+    if str(doc_id) in w.inbox.batches:
+        doc.update(status="pending")
+        await run_index(w, str(doc_id))
+    else:
+        w.process(key)
     return ok(dict(doc, status="pending", error_code=None, error_message=None))
 
 
@@ -229,7 +262,22 @@ async def chats(kb_id: UUID, w=auth):
 @router.get("/chat/conversations/{conversation_id}/messages")
 async def messages(conversation_id: UUID, w=auth):
     require(str(conversation_id) in w.repo.chats)
-    return ok(w.repo.messages[str(conversation_id)])
+    return ok([visible_record(w, msg) for msg in w.repo.messages[str(conversation_id)]])
+
+
+def visible_record(w, record):
+    if any(
+        s["type"] == "chat" and s["msg_id"] not in w.inbox.messages
+        for s in record["sources"]
+    ):
+        key = "markdown" if "markdown" in record else "content"
+        return {
+            **record,
+            key: "聊天来源已删除，请重新检索。",
+            "sources": [],
+            "warnings": ["SOURCE_DELETED"],
+        }
+    return record
 
 
 def event(name, data):
@@ -242,6 +290,10 @@ async def stream(data=body("ChatInput"), w=auth):
     scope = w.repo.scope(data["kb_id"])
     require(w.repo.chats.get(c, {}).get("kb_id") == scope["kb_id"])
     require(c not in w.busy, "BUSY", "会话生成中")
+    filters = data.get("filters")
+    allowed = set()
+    if filters is not None:
+        allowed = {row["msg_id"] for row in w.inbox.select(scope, filters)}
     history = w.repo.messages[c]
     request_id = uid()
 
@@ -251,7 +303,13 @@ async def stream(data=body("ChatInput"), w=auth):
             valid = [
                 pair
                 for pair in turns
-                if all(
+                if w.turn_filters.get(pair[-1]["message_id"]) == filters
+                and all(
+                    s["msg_id"] in allowed
+                    for s in pair[-1]["sources"]
+                    if s["type"] == "chat"
+                )
+                and all(
                     s.get("doc_id") in w.repo.docs
                     for s in pair[-1]["sources"]
                     if s["type"] == "local"
@@ -266,7 +324,12 @@ async def stream(data=body("ChatInput"), w=auth):
             evidence = (
                 await w.agent.collect(scope, query, q)
                 if mode == "hybrid"
-                else local_evidence(w.rag.retrieve(scope, query))
+                else local_evidence(
+                    await asyncio.to_thread(
+                        w.rag.retrieve, scope, query, filters=filters
+                    ),
+                    filters,
+                )
             )
             answer = ""
             async for part in w.rag.answer_stream(q, recent, evidence):
@@ -293,6 +356,8 @@ async def stream(data=body("ChatInput"), w=auth):
                     1,
                 )
             ]
+            if filters is not None:
+                w.turn_filters[pair[-1]["message_id"]] = filters
             history.extend(pair)
             w.repo.chats[c]["updated_at"] = now()
             yield event(
@@ -302,6 +367,10 @@ async def stream(data=body("ChatInput"), w=auth):
                     message_id=pair[-1]["message_id"],
                     request_id=request_id,
                 ),
+            )
+        except ContractError as exc:
+            yield event(
+                "error", dict(code=exc.code, message=exc.message, request_id=request_id)
             )
         except Exception:
             yield event(
@@ -321,17 +390,33 @@ async def stream(data=body("ChatInput"), w=auth):
     )
 
 
+def chat_range(data):
+    return {k: data[k] for k in ("source_id", "start_at", "end_at") if k in data}
+
+
 @router.post("/analyze")
 async def analyze(data=body("AnalyzeInput"), w=auth):
+    if "source_id" in data:
+        return ok(
+            await w.agent.analyze_chat(w.repo.scope(data["kb_id"]), chat_range(data))
+        )
     key = w.repo.key(data["doc_id"])
     require(data["kb_id"] == key["kb_id"])
+    require(
+        data["doc_id"] not in w.inbox.batches,
+        "DOC_NOT_READY",
+        "聊天摘要尚未接入，请在消息中心查看原文",
+    )
     return ok(await w.agent.analyze(key))
 
 
 @router.post("/reports", status_code=201)
 async def build_report(data=body("ReportInput"), w=auth):
     draft = await w.agent.build_report(
-        w.repo.scope(data["kb_id"]), data["topic"], data["mode"]
+        w.repo.scope(data["kb_id"]),
+        data["topic"],
+        data["mode"],
+        filters=chat_range(data) or None,
     )
     r = uid()
     w.repo.reports[r] = dict(data, **draft, report_id=r, created_at=now())
@@ -340,19 +425,21 @@ async def build_report(data=body("ReportInput"), w=auth):
 
 @router.get("/reports")
 async def reports(kb_id: UUID, w=auth):
-    return ok(listing(w, kb_id, w.repo.reports))
+    return ok([visible_record(w, r) for r in listing(w, kb_id, w.repo.reports)])
 
 
 @router.get("/reports/{report_id}")
 async def report(report_id: UUID, w=auth):
     require(str(report_id) in w.repo.reports)
-    return ok(w.repo.reports[str(report_id)])
+    return ok(visible_record(w, w.repo.reports[str(report_id)]))
 
 
 @router.get("/reports/{report_id}/download")
 async def download(report_id: UUID, w=auth):
     require(str(report_id) in w.repo.reports)
-    raw = w.agent.export_markdown(w.repo.reports[str(report_id)]["markdown"])
+    raw = w.agent.export_markdown(
+        visible_record(w, w.repo.reports[str(report_id)])["markdown"]
+    )
     return Response(
         raw,
         media_type="text/markdown",

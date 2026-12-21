@@ -26,7 +26,9 @@ class DocumentService:
         digest = sha256(data).hexdigest()
         require(
             not any(
-                d["kb_id"] == key["kb_id"] and self.repo.files[i]["sha256"] == digest
+                d["kb_id"] == key["kb_id"]
+                and i in self.repo.files
+                and self.repo.files[i]["sha256"] == digest
                 for i, d in self.repo.docs.items()
             ),
             "DUPLICATE_DOCUMENT",

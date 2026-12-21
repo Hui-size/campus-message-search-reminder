@@ -26,9 +26,11 @@ class Paratera:
             request_timeout=25,
             **common,
         )
-        self.chat = ChatOpenAI(
-            model=os.environ["DEEPSEEK_MODEL"], timeout=45, max_tokens=512, **common
-        )
+        model = os.environ["DEEPSEEK_MODEL"]
+        self.chat = ChatOpenAI(model=model, timeout=45, max_tokens=512, **common)
+        # This endpoint can exhaust the short answer budget before emitting text.
+        if model.casefold() == "deepseek-v4.1-flash":
+            self.chat = self.chat.bind(extra_body={"thinking": {"type": "disabled"}})
 
     def embed_sync(self, texts: list[str]) -> list[list[float]]:
         return self.encoder.embed_documents(texts)

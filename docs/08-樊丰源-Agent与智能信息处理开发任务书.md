@@ -6,7 +6,7 @@
 
 [公共规范与环境安装](03-公共开发规范.md#1-第一次拿到工程) · [接口与数据约定](02-数据库与接口协作规范.md) · [样例数据](contracts/examples.json) · [首个代码入口](../backend/app/agent/workflow.py)
 
-个人分支 `feature/agent`。先按公共规范安装后端依赖。新增消息与提醒字段以第 02 号文档 v2 草案为准。现有 v1 调用签名以 [modules.pyi](contracts/modules.pyi) 和 [OpenAPI](contracts/openapi.json) 为准。
+个人分支 `feature/agent`。先按公共规范安装后端依赖。先读第 02 号文档的五人分工和交接点。v2.0.0 的模块签名及字段以 [modules.pyi](contracts/modules.pyi) 和 [OpenAPI](contracts/openapi.json) 为准。
 
 ## 1. 现有代码入口与可复用能力
 
