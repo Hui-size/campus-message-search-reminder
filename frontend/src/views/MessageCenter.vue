@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount } from "vue";
+import { computed, ref, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { ElMessage } from "element-plus";
 import { api, notify, type Model } from "../api";
 import { isAbortError, waitForDocument } from "../api/polling";
@@ -10,13 +10,17 @@ import {
   type Suggestion,
 } from "../api/inbox";
 const props = defineProps<{ kb: string }>();
-const emit = defineEmits<{ review: [Suggestion[], ChatRow[]]; changed: [] }>();
+const emit = defineEmits<{
+  review: [Suggestion[], ChatRow[], string];
+  changed: [];
+}>();
+const source = defineModel<string>("source", { default: "" });
 const sources = ref<Source[]>([]),
-  source = ref(""),
   name = ref(""),
   kind = ref<Source["kind"]>("group");
 const text = ref(""),
   busy = ref(false),
+  reviewing = ref(false),
   showImport = ref(false),
   creating = ref(false);
 const rows = ref<ChatRow[]>([]),
@@ -36,7 +40,9 @@ interface ImportJob {
 const importJob = ref<ImportJob>();
 let alive = true,
   importSerial = 0,
-  importAbort: AbortController | undefined;
+  importAbort: AbortController | undefined,
+  reviewSerial = 0,
+  reviewAbort: AbortController | undefined;
 const visible = computed(() =>
   rows.value.filter(
     (m) =>
@@ -49,6 +55,13 @@ const chosen = computed(() =>
   visible.value.filter((m) => selected.value.includes(m.msg_id)),
 );
 const base = () => "?kb_id=" + props.kb + "&source_id=" + source.value;
+const scopeId = () => props.kb + ":" + source.value;
+function cancelReview() {
+  reviewSerial++;
+  reviewAbort?.abort();
+  reviewAbort = undefined;
+  reviewing.value = false;
+}
 async function run(fn: () => Promise<void>) {
   if (busy.value) return;
   busy.value = true;
@@ -69,7 +82,8 @@ async function refresh() {
 }
 async function init() {
   sources.value = await api("/message-sources?kb_id=" + props.kb);
-  source.value = sources.value[0]?.source_id || "";
+  const selected = sources.value.some((item) => item.source_id === source.value);
+  source.value = selected ? source.value : sources.value[0]?.source_id || "";
   creating.value = !source.value;
   await refresh();
 }
@@ -78,8 +92,14 @@ onBeforeUnmount(() => {
   alive = false;
   importSerial++;
   importAbort?.abort();
+  cancelReview();
 });
+function toggleCreating() {
+  if (!creating.value) cancelReview();
+  creating.value = !creating.value;
+}
 async function create() {
+  cancelReview();
   const saved = await api<Source>("/message-sources", "POST", {
     kb_id: props.kb,
     name: name.value,
@@ -92,6 +112,7 @@ async function create() {
   name.value = "";
   creating.value = false;
   showImport.value = true;
+  await nextTick();
   await refresh();
 }
 async function followDocument(
@@ -185,19 +206,50 @@ async function locate(id: string) {
   focus.value = result.focus_id;
 }
 async function review() {
-  const evidence = chosen.value;
-  const suggestions = await api<Suggestion[]>("/task-suggestions", "POST", {
-    kb_id: props.kb,
-    source_id: source.value,
-    msg_ids: evidence.map((m) => m.msg_id),
-  } satisfies Model["SuggestionInput"]);
-  if (!suggestions.length) {
-    ElMessage.info("未发现明确任务，请选择包含行动要求的消息。");
-    return;
+  if (reviewing.value || busy.value) return;
+  const kb = props.kb,
+    sourceId = source.value,
+    scope = scopeId();
+  const evidence = [...chosen.value];
+  reviewSerial++;
+  reviewAbort?.abort();
+  const serial = reviewSerial;
+  const controller = new AbortController();
+  reviewAbort = controller;
+  reviewing.value = true;
+  try {
+    const suggestions = await api<Suggestion[]>(
+      "/task-suggestions",
+      "POST",
+      {
+        kb_id: kb,
+        source_id: sourceId,
+        msg_ids: evidence.map((m) => m.msg_id),
+      } satisfies Model["SuggestionInput"],
+      { signal: controller.signal },
+    );
+    if (
+      !alive ||
+      serial !== reviewSerial ||
+      props.kb !== kb ||
+      source.value !== sourceId
+    )
+      return;
+    if (!suggestions.length) {
+      ElMessage.info("未发现明确任务，请选择包含行动要求的消息。");
+      return;
+    }
+    emit("review", suggestions, evidence, scope);
+  } catch (error) {
+    if (!isAbortError(error)) notify(error);
+  } finally {
+    if (reviewAbort === controller) reviewAbort = undefined;
+    if (serial === reviewSerial) reviewing.value = false;
   }
-  emit("review", suggestions, evidence);
 }
 async function changeSource() {
+  await nextTick();
+  cancelReview();
   importSerial++;
   importAbort?.abort();
   importAbort = undefined;
@@ -235,7 +287,7 @@ async function retryImport() {
       <el-button
         v-if="sources.length"
         :disabled="busy"
-        @click="creating = !creating"
+        @click="toggleCreating"
         >{{ creating ? "返回会话" : "新建会话" }}</el-button
       >
     </div>
@@ -342,8 +394,9 @@ async function retryImport() {
           <strong>{{ visible.length }} 条消息</strong>
           <el-button
             type="primary"
-            :disabled="busy || !chosen.length || chosen.length > 100"
-            @click="run(review)"
+            :loading="reviewing"
+            :disabled="busy || reviewing || !chosen.length || chosen.length > 100"
+            @click="review"
             >提取待办（{{ chosen.length }}）</el-button
           >
         </div>

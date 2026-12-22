@@ -16,6 +16,11 @@ let firstDetailReads = 0;
 let retried = false;
 let secondImport;
 let secondDetailReads = 0;
+let markFirstSecondPollComplete;
+let firstSecondPollComplete;
+const firstSecondPollDone = new Promise((resolve) => {
+  firstSecondPollComplete = resolve;
+});
 
 async function click(text) {
   await page.getByRole("button", { name: text, exact: true }).first().click();
@@ -57,6 +62,8 @@ try {
       return;
     }
     const id = parts.at(-1);
+    const isSecondPoll = id === secondImport?.doc_id;
+    if (isSecondPoll) secondDetailReads++;
     const response = await route.fetch();
     const envelope = await response.json();
     if (id === firstImport?.doc_id) {
@@ -80,14 +87,17 @@ try {
           error_message: null,
         };
       }
-    } else if (id === secondImport?.doc_id) {
-      secondDetailReads++;
+    } else if (isSecondPoll) {
       envelope.data = {
         ...envelope.data,
         status: secondDetailReads === 1 ? "indexing" : "pending",
       };
     }
     await route.fulfill({ response, json: envelope });
+    if (isSecondPoll && !markFirstSecondPollComplete) {
+      markFirstSecondPollComplete = true;
+      firstSecondPollComplete();
+    }
   });
 
   await page.goto(process.env.SMOKE_URL || "http://127.0.0.1:5173");
@@ -126,9 +136,11 @@ try {
     () => document.querySelector(".import-status")?.textContent?.includes("处理中"),
   );
   assert.ok(secondImport, "第二次导入应已受理");
+  await firstSecondPollDone;
+  await page.waitForTimeout(50);
   const beforeLeave = secondDetailReads;
   await page.getByText("资料", { exact: true }).first().click();
-  await page.waitForTimeout(1300);
+  await page.waitForTimeout(1800);
   assert.equal(
     secondDetailReads,
     beforeLeave,

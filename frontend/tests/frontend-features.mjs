@@ -7,6 +7,7 @@ const evidenceDir = fileURLToPath(
   new URL("../../docs/qa/evidence/", import.meta.url),
 );
 mkdirSync(evidenceDir, { recursive: true });
+const updateEvidence = process.env.UPDATE_EVIDENCE === "1";
 const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL || "msedge",
   headless: true,
@@ -25,6 +26,9 @@ const reminderPostIds = [];
 
 async function click(text, scope = page) {
   await scope.getByRole("button", { name: text, exact: true }).first().click();
+}
+async function capture(target, options) {
+  if (updateEvidence) await target.screenshot(options);
 }
 async function api(path, method = "GET", body) {
   return page.evaluate(
@@ -81,6 +85,16 @@ try {
               remind_at: null,
               needs_review: true,
               reason: "检测到改期通知，请选择要更新的旧待办并核对",
+            },
+            {
+              title: "提交项目报告",
+              assignee: "蓝组",
+              location: "学习通",
+              evidence_ids: [request.msg_ids[0]],
+              due_at: "2026-12-25T17:00:00+08:00",
+              remind_at: null,
+              needs_review: true,
+              reason: "请核对任务归属并选择提醒时间",
             },
           ];
     await route.fulfill({
@@ -159,7 +173,7 @@ try {
   assert.match(await firstCard.textContent(), /蓝组请在 12 月 25 日/);
   assert.doesNotMatch(await firstCard.textContent(), /红组请在/);
   assert.match(await secondCard.textContent(), /红组请在 12 月 26 日/);
-  await page.screenshot({
+  await capture(page, {
     path: evidenceDir + "multi-suggestions-desktop.png",
     fullPage: true,
   });
@@ -232,7 +246,7 @@ try {
   await page.getByText("版本冲突（409）").waitFor();
   await page.getByText(/最新记录：报名答辩（另一页面更新）/).waitFor();
   assert.match(await editDialog.textContent(), /另一页面更新/);
-  await editDialog.screenshot({
+  await capture(editDialog, {
     path: evidenceDir + "version-conflict-desktop.png",
   });
   await editDialog
@@ -257,9 +271,10 @@ try {
     await box.check();
   await click("提取待办（2）");
   await page.locator(".suggestion-card").first().waitFor();
-  assert.equal(await page.locator(".suggestion-card").count(), 1);
+  assert.equal(await page.locator(".suggestion-card").count(), 2);
   await page
     .locator(".suggestion-card")
+    .filter({ hasText: "报名答辩" })
     .getByRole("button", { name: "核对并处理" })
     .click();
   const rescheduleDialog = page.locator(".el-dialog").filter({
@@ -274,7 +289,7 @@ try {
   assert.match(rescheduleText, /2026-12-28 18:00/);
   assert.match(rescheduleText, /2026-12-30 12:00/);
   assert.match(rescheduleText, /确认后 PATCH 同一条待办/);
-  await rescheduleDialog.screenshot({
+  await capture(rescheduleDialog, {
     path: evidenceDir + "reschedule-diff-desktop.png",
   });
   await click("确认更新同一待办", rescheduleDialog);
@@ -284,6 +299,12 @@ try {
   assert.equal(target.version, 4);
   assert.equal(target.due_at, "2026-12-30T12:00:00+08:00");
   assert.equal(reminderWrites.filter((item) => item.method === "POST").length, 2);
+  await page.getByText("消息中心", { exact: true }).first().click();
+  await page.getByText("2 条消息", { exact: true }).waitFor();
+  assert.equal(await page.locator(".suggestion-card").count(), 1);
+  assert.match(await page.locator(".suggestion-card").textContent(), /提交项目报告/);
+  assert.doesNotMatch(await page.locator(".suggestion-card").textContent(), /报名答辩/);
+  await page.getByText("待办", { exact: true }).first().click();
 
   const sources = (await api("/message-sources?kb_id=" + kb.kb_id)).json.data;
   const chatRows = (
@@ -317,7 +338,7 @@ try {
   await page.getByText(/已完成（0）/).click();
   await page.getByText("当前筛选下没有待办").waitFor();
   await page.getByText(/全部（2）/).click();
-  await page.screenshot({
+  await capture(page, {
     path: evidenceDir + "reminder-filters-desktop.png",
     fullPage: true,
   });
@@ -365,14 +386,14 @@ try {
   const download = await downloadPromise;
   assert.match(download.suggestedFilename(), /\.md$/);
   assert.equal(await download.failure(), null);
-  await page.screenshot({
+  await capture(page, {
     path: evidenceDir + "chat-report-desktop.png",
     fullPage: true,
   });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({
+  await capture(page, {
     path: evidenceDir + "chat-report-narrow.png",
     fullPage: true,
   });

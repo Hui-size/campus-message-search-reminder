@@ -46,6 +46,9 @@ const items = ref<Reminder[]>([]),
   filter = ref<ReminderFilter>("all"),
   now = ref(Date.now());
 const queue = ref<TaskDraft[]>([]),
+  queueScope = ref(""),
+  messageScope = ref(""),
+  activeSource = ref(""),
   activeKey = ref(""),
   baseSnapshot = ref<Reminder>(),
   form = ref<TaskForm>(blankForm()),
@@ -206,12 +209,30 @@ async function run(job: () => Promise<void>) {
 }
 
 /** Keep every model suggestion as its own draft. Ignoring one only removes it. */
-function review(suggestions: Suggestion[], rows: ChatRow[]) {
+function review(suggestions: Suggestion[], rows: ChatRow[], scope: string) {
+  if (messageScope.value && scope !== messageScope.value) return;
+  queueScope.value = scope;
   queue.value = suggestions.map((suggestion) =>
     createTaskDraft(suggestion, rows),
   );
   filter.value = "all";
 }
+function messageScopeChanged(scope: string) {
+  messageScope.value = scope;
+  if (!queue.value.length || scope === queueScope.value) return;
+  const hadActiveDraft = !!activeDraft.value;
+  queue.value = [];
+  queueScope.value = "";
+  if (hadActiveDraft) {
+    activeKey.value = "";
+    baseSnapshot.value = undefined;
+    conflict.value = undefined;
+    open.value = false;
+  }
+}
+watch(activeSource, (sourceId) => {
+  messageScopeChanged(props.kb + ":" + sourceId);
+});
 function ignoreDraft(draft: TaskDraft) {
   queue.value = queue.value.filter((item) => item.key !== draft.key);
   if (activeKey.value === draft.key) {
@@ -365,6 +386,7 @@ async function save() {
   if (checked.errors.length || !checked.fields)
     throw Error(checked.errors[0] || "请核对表单");
   const fields = checked.fields;
+  const draft = activeDraft.value;
   const confirmPast = await acceptPast(fields, !baseSnapshot.value);
   try {
     if (baseSnapshot.value) {
@@ -376,9 +398,13 @@ async function save() {
         "PATCH",
         patch as Model["ReminderPatch"],
       );
-      ElMessage.success("已更新同一条待办，版本已递增");
+      if (draft) queue.value = queue.value.filter((item) => item.key !== draft.key);
+      ElMessage.success(
+        draft && queue.value.length
+          ? "已更新同一条待办，其他建议仍可继续核对"
+          : "已更新同一条待办，版本已递增",
+      );
     } else {
-      const draft = activeDraft.value;
       if (!draft) throw Error("未找到待核对的建议");
       await api(
         "/reminders",
@@ -398,6 +424,7 @@ async function save() {
           : "已保存待办",
       );
     }
+    activeKey.value = "";
     open.value = false;
     emit("tasks");
   } catch (error) {
@@ -415,6 +442,7 @@ async function save() {
     </div>
     <MessageCenter
       v-if="tab === '消息中心'"
+      v-model:source="activeSource"
       :kb="kb"
       @changed="emit('changed')"
       @review="review"
