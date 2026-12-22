@@ -74,8 +74,8 @@ backend/.venv/Scripts/python -B -m pytest backend/tests -q -p no:cacheprovider
 ```text
 OK: 30 operations, 36 models, 3 streams, 4 edge cases
 22 passed in 0.11s
-45 passed, 1 warning in 0.73s
-102 passed, 1 warning in 4.65s
+49 passed, 1 warning in 0.78s
+106 passed, 1 warning in 4.80s
 ```
 
 唯一警告仍是上游 Starlette `TestClient`/`httpx` 的弃用提示，与本模块无关。
