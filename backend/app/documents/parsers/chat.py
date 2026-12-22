@@ -38,6 +38,8 @@ def _looks_like_time_field(value: str) -> bool:
     """
 
     compact = "".join(value.split())
+    if re.match(r"^[0-9]{1,2}[:：]", compact):
+        return True
     if not compact or not all(char in _TIME_HINT_CHARS for char in compact):
         return False
     return any(char.isdigit() for char in compact) or ":" in compact or "：" in compact
