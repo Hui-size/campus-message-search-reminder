@@ -101,6 +101,7 @@ with tempfile.TemporaryDirectory(dir=opts.temp_dir.resolve(strict=True)) as temp
             )
             if name == "upgrade":
                 run("backend/migrations/002_chat.sql")
+                run("backend/migrations/003_message_filters.sql")
             c.execute("SELECT dedup_scope FROM documents WHERE doc_id='d'")
             assert c.fetchone() == ("file",)
             c.execute(

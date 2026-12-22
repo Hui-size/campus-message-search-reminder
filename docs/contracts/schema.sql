@@ -94,6 +94,7 @@ CREATE TABLE messages (
   content MEDIUMTEXT NOT NULL,
   sources JSON NOT NULL CHECK (JSON_TYPE(sources)='ARRAY'),
   warnings JSON NOT NULL CHECK (JSON_TYPE(warnings)='ARRAY'),
+  filters JSON NULL CHECK (filters IS NULL OR JSON_TYPE(filters)='OBJECT'),
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   UNIQUE (conversation_id,seq),
   FOREIGN KEY (user_id,kb_id,conversation_id) REFERENCES conversations(user_id,kb_id,conversation_id)

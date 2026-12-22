@@ -5,12 +5,15 @@
 | 当前状态 | 操作 |
 |---|---|
 | 空库 | 先选择专用数据库，仅执行 [schema.sql](../../docs/contracts/schema.sql) 一次 |
-| 已有原版七表 | 对照 [001_v1.sql](001_v1.sql) 核对结构，停写并备份，在副本执行 [002_chat.sql](002_chat.sql) |
-| 已有 v2 | 不重复执行以上脚本。后续变更另起迁移编号 |
+| 已有原版七表 | 对照 [001_v1.sql](001_v1.sql) 核对结构，停写并备份，在副本依次执行 [002_chat.sql](002_chat.sql)、[003_message_filters.sql](003_message_filters.sql) |
+| 已有 v2，但 `messages` 尚无 `filters` | 停写备份，在副本执行一次 [003_message_filters.sql](003_message_filters.sql) |
+| 已是最新 v2（`messages.filters` 已存在） | 不重复执行以上脚本。后续变更另起迁移编号 |
 
 升级前用 `SHOW INDEX FROM documents` 确认原唯一索引名为 `kb_id` 且列为 `kb_id,sha256`。有自定义改动时先比对差异。升级先为原附件填充 `dedup_scope='file'`，再切换唯一约束。聊天写入必须同时填写 `source_id` 和相等的 `dedup_scope`。报告记录可选来源和时间边界，读取时仍要复查归属。已有 AI 消息原样保留。
 
 MySQL DDL 会隐式提交。先在新库恢复备份再升级，验证通过后切换连接。失败时保留失败库排查，将连接切回未变更的旧库并恢复旧版程序。产生新写入后先停写并导出增量，不能直接切回或删除新表。没有自动降级脚本。
+
+`003_message_filters.sql` 为 AI 对话消息增加可空 `filters JSON`，保存一轮问答授权的会话、发送人和时间范围。它不改变对外 `Message` 响应结构；旧消息保持 `NULL`。部署、备份、回退与 Compose 步骤见 [MySQL 持久后端部署](../docs/deployment-mysql.md)。
 
 ## 模型入口
 
