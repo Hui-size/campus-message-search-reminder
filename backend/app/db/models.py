@@ -56,6 +56,7 @@ def prepare_models(engine):
     """Once per application, after migration. Bind to a single schema."""
     Base.prepare(engine)
     for table, required in {
+        Message: {"filters"},
         Document: {"source_id", "dedup_scope"},
         Reminder: {"request_hash", "version", "evidence_ids"},
         Report: {"source_id", "start_at", "end_at"},
