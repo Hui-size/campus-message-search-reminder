@@ -350,6 +350,42 @@ def test_isolation_bad_import_and_concurrent_confirmation(tmp_path):
         assert api.call("GET", "reminders", params={"kb_id": kb}, status=404)["code"] == "NOT_FOUND"
 
 
+def test_unfiltered_turn_stores_sql_null_for_mysql_check(tmp_path):
+    """MySQL rejects JSON literal null in messages_chk_4; store real SQL NULL."""
+    from app.db.tables import messages as ai_messages
+
+    assert ai_messages.c.filters.type.none_as_null is True
+    with TestClient(create_app(settings=settings(tmp_path))) as raw:
+        api = Api(raw)
+        account(api)
+        kb_id = api.call("POST", "kbs", 201, json={"name": "未筛选问答"})["kb_id"]
+        conversation_id = api.call(
+            "POST",
+            "chat/conversations",
+            201,
+            json={"kb_id": kb_id, "title": "普通问答"},
+        )["conversation_id"]
+        api.call(
+            "POST",
+            "chat/stream",
+            json=dict(
+                kb_id=kb_id,
+                conversation_id=conversation_id,
+                question="没有筛选条件",
+                mode="local",
+            ),
+        )
+        with raw.app.state.database.read() as connection:
+            stored = connection.execute(
+                select(ai_messages.c.filters.is_(None), ai_messages.c.role)
+                .where(ai_messages.c.conversation_id == conversation_id)
+                .order_by(ai_messages.c.seq)
+            ).all()
+        # ``IS NULL`` deliberately distinguishes SQL NULL from the JSON text
+        # literal "null", matching MySQL's JSON_TYPE/CHECK behaviour.
+        assert stored == [(True, "user"), (True, "assistant")]
+
+
 def test_retry_and_interrupted_recovery(tmp_path):
     from app.contracts import ContractError
     from app.db.tables import documents

@@ -165,7 +165,9 @@ messages = Table(
     Column("sources", JSON(), nullable=False),
     Column("warnings", JSON(), nullable=False),
     Column("created_at", DateTime(), nullable=False),
-    Column("filters", JSON()),
+    # An unfiltered turn is SQL NULL. The default JSON ``None`` binding stores
+    # the JSON literal ``null``, which violates messages_chk_4 in MySQL.
+    Column("filters", JSON(none_as_null=True)),
     UniqueConstraint("conversation_id", "seq", name="uq_message_sequence"),
     ForeignKeyConstraint(
         ["user_id", "kb_id", "conversation_id"],
