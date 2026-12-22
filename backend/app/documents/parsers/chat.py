@@ -12,10 +12,10 @@ DATE_SHAPE = (
     r"\d{4}(?:[-/]\d{1,2}[-/]\d{1,2}|"
     r"\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)"
 )
-DATE_ONLY = re.compile(rf"^{DATE_SHAPE}\s*$")
-# “日期 + 时分形状”即使时分非法（如 09:xx）也属于记录意图，必须进入字段校验，
-# 不能静默并入上一条消息。
-DATE_WITH_TIME_HINT = re.compile(rf"^{DATE_SHAPE}\s+\d{{1,2}}\s*[:：].*$")
+DATE_AT_START = re.compile(rf"^(?P<date>{DATE_SHAPE})(?P<rest>.*)$")
+# 日期后的“疑似时间字段”允许的字符。这里只判断记录意图，不判断时间是否
+# 合法；0901、09.01、09、09:xx、9时30分等坏格式都交给后续 STAMP 校验报错。
+_TIME_HINT_CHARS = frozenset("0123456789:：.．时点分秒hHxX")
 EXPLICIT_TIME_PLACEHOLDERS = {
     "未知",
     "未知时间",
@@ -29,21 +29,41 @@ EXPLICIT_TIME_PLACEHOLDERS = {
 }
 
 
+def _looks_like_time_field(value: str) -> bool:
+    """判断日期后的片段是否像时间栏，而不要求时间本身合法。
+
+    紧凑数字（0901）、点号、冒号、中文时分、``h/H`` 和 ``x/X`` 占位都按时间
+    意图处理；只要它由时间相关字符组成，并含数字或冒号，就交给字段校验。
+    含普通文字的片段（如“提交材料”“之前完成”）不会命中。
+    """
+
+    compact = "".join(value.split())
+    if not compact or not all(char in _TIME_HINT_CHARS for char in compact):
+        return False
+    return any(char.isdigit() for char in compact) or ":" in compact or "：" in compact
+
+
 def _looks_like_record_start(line: str) -> bool:
     """判断一行是否明显在写一条新记录，而不是多行续文。
 
-    - 日期后跟 ``HH:`` 形状（包括非法时分）时，只要出现竖线就按记录校验；
-    - 仅日期时要求至少两个竖线，以保留“2026-12-29 之前完成 | 负责人”等续文；
-    - 日期后跟自然语言（如“2026-12-28 提交材料”）不是记录意图。
+    - 日期后跟疑似时间字段时，只要出现竖线就按记录校验；时间是否合法由
+      ``STAMP`` 决定，因此缺冒号、点号分隔、非法时分等坏格式都会报告准确
+      行号，而不是被并入上一条正文；
+    - 仅有日期时要求至少两个竖线，以识别缺时分的记录；
+    - 日期后跟自然语言（如“2026-12-28 提交材料”）仍视为续文。
     """
 
     candidate = line.lstrip()
     if "|" not in candidate:
         return False
     stamp = candidate.split("|", 1)[0].strip()
-    if DATE_WITH_TIME_HINT.fullmatch(stamp):
-        return True
-    return candidate.count("|") >= 2 and bool(DATE_ONLY.fullmatch(stamp))
+    match = DATE_AT_START.fullmatch(stamp)
+    if match is None:
+        return False
+    remainder = match.group("rest").strip()
+    if remainder:
+        return _looks_like_time_field(remainder)
+    return candidate.count("|") >= 2
 
 
 def _is_markdown_table_row(line: str) -> bool:

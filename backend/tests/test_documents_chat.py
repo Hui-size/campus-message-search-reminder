@@ -347,6 +347,18 @@ def test_chat_import_returns_422_for_bad_record_and_missing_time():
             "时间格式",
         ),
         (
+            prefix + "2026-12-21 0901 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "2026-12-21 09.01 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "2026-12-21 09 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
             prefix + "| 李老师 | 明天下午开会",
             "缺少发送时间",
         ),
@@ -403,6 +415,18 @@ def test_untimed_record_after_valid_message_rejected(line):
         ),
         (
             "2026-12-21 09:xx | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 0901 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 09.01 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 09 | 李老师 | 明天开会",
             "时间格式",
         ),
     ],
@@ -508,6 +532,17 @@ def test_year_prefixed_text_with_pipes_is_still_continuation():
     assert len(rows) == 1
     assert rows[0]["body"] == (
         "提醒：\n2026-12-28 提交材料 | 负责人：王五 | 备注：纸质版"
+    )
+
+
+def test_year_prefixed_numeric_text_is_still_continuation():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 李 | 提醒：\n"
+        "2026-12-28 3日内提交材料 | 负责人：王五 | 备注：纸质版"
+    )
+    assert len(rows) == 1
+    assert rows[0]["body"] == (
+        "提醒：\n2026-12-28 3日内提交材料 | 负责人：王五 | 备注：纸质版"
     )
 
 
