@@ -1,12 +1,27 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch, onBeforeUnmount } from "vue";
 import { api, notify, type Model } from "../api";
+import { isAbortError } from "../api/polling";
 import { useSession } from "../stores/session";
 import { displayTime } from "../api/inbox";
 const session = useSession();
 const context = ref<Model["ChatContext"]>();
+const props = defineProps<{ items: Model["Source"][] }>();
+let alive = true,
+  serial = 0,
+  request: AbortController | undefined;
+function cancelRequest() {
+  serial++;
+  request?.abort();
+  request = undefined;
+}
 async function locate(source: Model["ChatSource"]) {
   const kb = session.kb;
+  const items = props.items;
+  cancelRequest();
+  const id = ++serial;
+  const controller = new AbortController();
+  request = controller;
   try {
     const query = new URLSearchParams({
       kb_id: kb,
@@ -15,13 +30,34 @@ async function locate(source: Model["ChatSource"]) {
     });
     const result = await api<Model["ChatContext"]>(
       "/chat-messages/" + source.msg_id + "/context?" + query,
+      "GET",
+      undefined,
+      { signal: controller.signal },
     );
-    if (kb === session.kb) context.value = result;
-  } catch (e) {
-    notify(e);
+    if (
+      alive &&
+      id === serial &&
+      kb === session.kb &&
+      items === props.items
+    )
+      context.value = result;
+  } catch (error) {
+    if (!isAbortError(error) && alive && id === serial) notify(error);
+  } finally {
+    if (request === controller) request = undefined;
   }
 }
-defineProps<{ items: Model["Source"][] }>();
+watch(
+  () => props.items,
+  () => {
+    cancelRequest();
+    context.value = undefined;
+  },
+);
+onBeforeUnmount(() => {
+  alive = false;
+  cancelRequest();
+});
 </script>
 <template>
   <div class="source" v-for="s in items" :key="s.ref">

@@ -34,8 +34,10 @@ try {
   await page.getByText("1 条消息").waitFor();
   await page.locator("article input[type=checkbox]").check();
   await click("提取待办（1）");
-  await click("忽略");
+  await click("核对并处理");
+  await click("忽略此建议");
   await click("提取待办（1）");
+  await click("核对并处理");
   await page
     .locator("input[type=datetime-local]")
     .first()

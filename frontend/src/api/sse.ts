@@ -1,13 +1,21 @@
 export async function readStream(
   body: ReadableStream<Uint8Array>,
   receive: (name: string, value: any) => void,
+  signal?: AbortSignal,
 ) {
   const reader = body.getReader(),
     decoder = new TextDecoder();
   let buffer = "";
+  const stopped = () => signal?.aborted;
+  const abort = () => {
+    void reader.cancel();
+  };
+  signal?.addEventListener("abort", abort, { once: true });
   try {
     while (true) {
+      if (stopped()) throw new DOMException("请求已取消", "AbortError");
       const { value, done } = await reader.read();
+      if (stopped()) throw new DOMException("请求已取消", "AbortError");
       buffer += decoder.decode(value, { stream: !done });
       buffer = buffer.replace(/\r\n/g, "\n");
       let end;
@@ -29,9 +37,13 @@ export async function readStream(
         receive(name, data);
         if (name === "done") return;
       }
-      if (done) throw Error("连接中断，请查看会话历史");
+      if (done) {
+        if (stopped()) throw new DOMException("请求已取消", "AbortError");
+        throw Error("连接中断，请查看会话历史");
+      }
     }
   } finally {
+    signal?.removeEventListener("abort", abort);
     reader.releaseLock();
   }
 }

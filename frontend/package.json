@@ -7,7 +7,8 @@
     "types": "openapi-typescript ../docs/contracts/openapi.json -o src/api/schema.d.ts",
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:browser": "node tests/smoke.mjs && node tests/import-recovery.mjs && node tests/conversation-isolation.mjs && node tests/frontend-features.mjs"
   },
   "dependencies": {
     "axios": "^1.8.0",
