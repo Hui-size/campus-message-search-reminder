@@ -318,3 +318,304 @@ def test_chat_text_over_2_mib_is_rejected():
     )
     assert response.status_code == 413
     assert response.json()["code"] == "FILE_TOO_LARGE"
+
+
+def test_chat_import_returns_422_for_bad_record_and_missing_time():
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app, base_url="http://testserver/api/")
+    credentials = {"username": "qa" + uuid4().hex[:12], "password": "mock-12345"}
+    assert client.post("auth/register", json=credentials).status_code == 201
+    token = client.post("auth/login", json=credentials).json()["data"]["access_token"]
+    client.headers["Authorization"] = "Bearer " + token
+    kb = client.post("kbs", json={"name": "课程"}).json()["data"]["kb_id"]
+    source = client.post(
+        "message-sources", json={"kb_id": kb, "name": "课程群", "kind": "group"}
+    ).json()["data"]["source_id"]
+    prefix = "2026-12-21 09:00 | 张老师 | 请提交实验报告\n"
+    cases = [
+        (
+            prefix + "2026-12-21 09:01 | 李老师",
+            "应为 时间 | 发送人 | 正文",
+        ),
+        (
+            prefix + "2026-12-21 09:xx | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "2026-12-21 0901 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "2026-12-21 09.01 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "2026-12-21 09 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "2026-12-21 09:0O | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "2026-12-21 09:ab | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            prefix + "| 李老师 | 明天下午开会",
+            "缺少发送时间",
+        ),
+    ]
+    for text, reason in cases:
+        response = client.post(
+            "chat-imports",
+            data={"kb_id": kb, "source_id": source, "text": text},
+        )
+        assert response.status_code == 422, response.text
+        payload = response.json()
+        assert payload["code"] == "VALIDATION_ERROR"
+        assert "第 2 行" in payload["message"]
+        assert reason in payload["message"]
+    assert client.get(
+        "chat-messages", params={"kb_id": kb, "source_id": source}
+    ).json()["data"] == []
+    assert client.get("documents", params={"kb_id": kb}).json()["data"] == []
+
+
+def test_first_line_without_time_reports_line_one():
+    with pytest.raises(ContractError) as exc:
+        parse_chat("| 张老师 | 缺少时间的正文")
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert "第 1 行" in exc.value.message
+    assert "缺少发送时间" in exc.value.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "| 张老师 | 正文",
+        "未知 | 张老师 | 正文",
+        "时间未知 | 张老师 | 正文",
+        "-- | 张老师 | 正文",
+        "N/A | 张老师 | 正文",
+    ],
+)
+def test_untimed_record_after_valid_message_rejected(line):
+    text = "2026-12-21 09:00 | 张老师 | 第一条\n" + line
+    with pytest.raises(ContractError) as exc:
+        parse_chat(text)
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert "第 2 行" in exc.value.message
+    assert "缺少发送时间" in exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("bad_line", "reason"),
+    [
+        (
+            "2026-12-21 09:01 | 李老师",
+            "应为 时间 | 发送人 | 正文",
+        ),
+        (
+            "2026-12-21 09:xx | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 0901 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 09.01 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 09 | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 09:0O | 李老师 | 明天开会",
+            "时间格式",
+        ),
+        (
+            "2026-12-21 09:ab | 李老师 | 明天开会",
+            "时间格式",
+        ),
+    ],
+)
+def test_malformed_record_is_not_swallowed_as_continuation(bad_line, reason):
+    text = (
+        "2026-12-21 09:00 | 张老师 | 请提交实验报告\n"
+        + bad_line
+    )
+    with pytest.raises(ContractError) as exc:
+        parse_chat(text)
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert "第 2 行" in exc.value.message
+    assert reason in exc.value.message
+
+
+def test_table_like_continuation_is_not_treated_as_untimed_record():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 张老师 | 汇总：\n"
+        "| 项目 | 说明 |\n"
+        "| 截止 | 28 日 |"
+    )
+    assert len(rows) == 1
+    assert rows[0]["body"] == "汇总：\n| 项目 | 说明 |\n| 截止 | 28 日 |"
+
+
+def test_markdown_table_with_three_columns_is_preserved():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 张老师 | 汇总：\n"
+        "| 事项 | 日期 | 负责人 |\n"
+        "| --- | --- | --- |\n"
+        "| 实验报告 | 28 日 | 王五 |"
+    )
+    assert len(rows) == 1
+    assert rows[0]["body"] == (
+        "汇总：\n"
+        "| 事项 | 日期 | 负责人 |\n"
+        "| --- | --- | --- |\n"
+        "| 实验报告 | 28 日 | 王五 |"
+    )
+
+
+def test_explicit_time_placeholder_with_new_sender_rejected():
+    with pytest.raises(ContractError) as exc:
+        parse_chat("2026-12-23 09:00 | 李 | 原消息\n未知 | 王五 | 第二条")
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert "第 2 行" in exc.value.message
+    assert "缺少发送时间" in exc.value.message
+
+
+def test_empty_time_with_new_sender_is_rejected():
+    with pytest.raises(ContractError) as exc:
+        parse_chat(
+            "2026-12-23 09:00 | 李 | 原消息\n| 王五 | 续文"
+        )
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert "第 2 行" in exc.value.message
+    assert "缺少发送时间" in exc.value.message
+
+
+def test_many_continuation_lines_stay_with_the_same_message():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 李 | 第一行\n"
+        "第二行\n"
+        "\n"
+        "第四行 | 保留竖线"
+    )
+    assert len(rows) == 1
+    assert rows[0]["body"] == "第一行\n第二行\n\n第四行 | 保留竖线"
+
+
+def test_year_prefixed_continuation_without_pipes_is_preserved():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 李 | 提醒：\n"
+        "2026年12月28日前提交纸质材料。\n"
+        "2026-12-29 之前完成电子版 | 负责人：王五"
+    )
+    assert len(rows) == 1
+    assert rows[0]["body"] == (
+        "提醒：\n"
+        "2026年12月28日前提交纸质材料。\n"
+        "2026-12-29 之前完成电子版 | 负责人：王五"
+    )
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    ["2026/12/23 09:00", "2026年12月23日 09:00"],
+)
+def test_nonstandard_date_still_reports_time_format_error(stamp):
+    with pytest.raises(ContractError) as exc:
+        parse_chat(stamp + " | 张 | 正文")
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert "第 1 行" in exc.value.message
+    assert "时间格式" in exc.value.message
+
+
+def test_year_prefixed_text_with_pipes_is_still_continuation():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 李 | 提醒：\n"
+        "2026-12-28 提交材料 | 负责人：王五 | 备注：纸质版"
+    )
+    assert len(rows) == 1
+    assert rows[0]["body"] == (
+        "提醒：\n2026-12-28 提交材料 | 负责人：王五 | 备注：纸质版"
+    )
+
+
+def test_year_prefixed_numeric_text_is_still_continuation():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 李 | 提醒：\n"
+        "2026-12-28 3日内提交材料 | 负责人：王五 | 备注：纸质版"
+    )
+    assert len(rows) == 1
+    assert rows[0]["body"] == (
+        "提醒：\n2026-12-28 3日内提交材料 | 负责人：王五 | 备注：纸质版"
+    )
+
+
+def test_year_prefixed_continuation_followed_by_valid_record():
+    rows = parse_chat(
+        "2026-12-23 09:00 | 李 | 提醒：\n"
+        "2026年12月28日前提交。\n"
+        "2026-12-23 10:00 | 王 | 收到"
+    )
+    assert [row["sender"] for row in rows] == ["李", "王"]
+    assert rows[0]["body"] == "提醒：\n2026年12月28日前提交。"
+
+
+def test_date_only_reports_time_format_error():
+    with pytest.raises(ContractError) as exc:
+        parse_chat("2026-12-23 | 张 | 正文")
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert "第 1 行" in exc.value.message
+    assert "时间格式" in exc.value.message
+
+
+def test_import_retry_delete_and_a9_evidence_expiry(monkeypatch):
+    """文档模块配合服务层的接入验收：失败可重试、删除后不可召回、旧证据失效。"""
+
+    from unittest.mock import Mock
+
+    from app.core.config import uid
+    from app.services.workspace import Workspace
+
+    w = Workspace("documents-a9")
+    kb = uid()
+    w.repo.kbs[kb] = {}
+    scope = w.repo.scope(kb)
+    source = w.inbox.create(kb, "课程群", "group", "Asia/Shanghai")["source_id"]
+    write = Mock(
+        side_effect=[ContractError("INDEX_UNAVAILABLE", "写入失败"), 5]
+    )
+    monkeypatch.setattr(w.rag, "index_documents", write)
+
+    with pytest.raises(ContractError) as exc:
+        w.import_chat(kb, source, COURSE)
+    assert exc.value.code == "INDEX_UNAVAILABLE"
+    doc = next(iter(w.repo.docs.values()))
+    assert doc["status"] == "failed" and doc["error_code"] == "INDEX_UNAVAILABLE"
+    assert w.inbox.select(scope, {"source_id": source}) == []
+
+    w.index_chat(doc["doc_id"])
+    assert doc["status"] == "ready"
+    rows = w.inbox.select(scope, {"source_id": source})
+    assert len(rows) == 5
+    assert write.call_args_list[0].args[1] == write.call_args_list[1].args[1]
+
+    msg_id = rows[0]["msg_id"]
+    assert w.inbox.evidence(kb, [msg_id], source)
+    w.remove(doc["doc_id"])
+    assert w.inbox.select(scope, {"source_id": source}) == []
+    assert w.rag.retrieve(scope, "蓝组报告", filters={"source_id": source}) == []
+    with pytest.raises(ContractError) as exc:
+        w.inbox.evidence(kb, [msg_id], source, confirming=True)
+    assert exc.value.code == "EVIDENCE_EXPIRED"
