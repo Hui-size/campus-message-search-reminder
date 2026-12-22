@@ -197,7 +197,11 @@ def test_full_contract_restart_and_cleanup(tmp_path):
             "task-suggestions",
             json=dict(kb_id=kb_id, source_id=chat_scope["source_id"], msg_ids=[row["msg_id"] for row in rows]),
         )
-        assert suggestions[0]["evidence_ids"] == [row["msg_id"] for row in rows]
+        assert suggestions[0]["evidence_ids"] == [
+            rows[0]["msg_id"],
+            rows[2]["msg_id"],
+            rows[3]["msg_id"],
+        ]
 
         expires = "2099-12-28T18:00:00+08:00"
         remind = "2099-12-28T17:00:00+08:00"

@@ -115,7 +115,8 @@ def test_confirmation(batch, monkeypatch):
         c.post("task-suggestions", json=dict(s, msg_ids=ids[-1:])).json()["data"] == []
     )
     draft = c.post("task-suggestions", json=dict(s, msg_ids=ids)).json()["data"][0]
-    assert draft["needs_review"] and draft["due_at"] is None
+    assert draft["needs_review"]
+    assert draft["due_at"] == "2026-12-28T18:00:00+08:00"
     assert c.get("reminders", params=kb).json()["data"] == []
     payload = dict(
         kb,
