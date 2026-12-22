@@ -34,3 +34,14 @@ test("错误与断流", async () => {
     /中断/,
   );
 });
+test("中止回答流不会误报为普通断流", async () => {
+  const controller = new AbortController();
+  const stream = new ReadableStream({
+    start(output) {
+      output.enqueue(new TextEncoder().encode("event: delta\ndata: {\"text\":\"半\"}\n\n"));
+    },
+  });
+  const pending = readStream(stream, () => {}, controller.signal);
+  setTimeout(() => controller.abort(), 10);
+  await assert.rejects(pending, (error) => error.name === "AbortError");
+});

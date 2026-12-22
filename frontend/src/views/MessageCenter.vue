@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { ElMessage } from "element-plus";
 import { api, notify, type Model } from "../api";
+import { isAbortError, waitForDocument } from "../api/polling";
 import {
   displayTime,
   type Source,
@@ -9,7 +10,7 @@ import {
   type Suggestion,
 } from "../api/inbox";
 const props = defineProps<{ kb: string }>();
-const emit = defineEmits<{ review: [Suggestion, ChatRow[]]; changed: [] }>();
+const emit = defineEmits<{ review: [Suggestion[], ChatRow[]]; changed: [] }>();
 const sources = ref<Source[]>([]),
   source = ref(""),
   name = ref(""),
@@ -25,6 +26,17 @@ const rows = ref<ChatRow[]>([]),
   day = ref("");
 const focus = ref(""),
   context = ref<ChatRow[]>([]);
+interface ImportJob {
+  docId: string;
+  filename: string;
+  status: string;
+  error: string;
+  pollingStopped: boolean;
+}
+const importJob = ref<ImportJob>();
+let alive = true,
+  importSerial = 0,
+  importAbort: AbortController | undefined;
 const visible = computed(() =>
   rows.value.filter(
     (m) =>
@@ -62,6 +74,11 @@ async function init() {
   await refresh();
 }
 onMounted(() => run(init));
+onBeforeUnmount(() => {
+  alive = false;
+  importSerial++;
+  importAbort?.abort();
+});
 async function create() {
   const saved = await api<Source>("/message-sources", "POST", {
     kb_id: props.kb,
@@ -77,27 +94,82 @@ async function create() {
   showImport.value = true;
   await refresh();
 }
+async function followDocument(
+  job: ImportJob,
+  serial: number,
+  kb: string,
+  sourceId: string,
+  controller: AbortController,
+) {
+  try {
+    const state = await waitForDocument(
+      job.docId,
+      (id, signal) =>
+        api<Model["Document"]>("/documents/" + id, "GET", undefined, {
+          signal,
+        }),
+      {
+        signal: controller.signal,
+        isCurrent: () =>
+          alive &&
+          serial === importSerial &&
+          props.kb === kb &&
+          source.value === sourceId,
+      },
+    );
+    if (serial !== importSerial || !alive) return;
+    const current = importJob.value;
+    if (!current || current.docId !== job.docId) return;
+    current.status = state.status;
+    current.error = state.error_message || "";
+    current.pollingStopped = false;
+    if (state.status === "ready") {
+      ElMessage.success("聊天记录已处理完成");
+      emit("changed");
+      await refresh();
+    } else if (state.status === "failed") {
+      emit("changed");
+      ElMessage.error(state.error_message || "聊天记录处理失败，可在此重试。");
+    }
+  } catch (e) {
+    if (isAbortError(e) || serial !== importSerial || !alive) return;
+    const current = importJob.value;
+    if (!current || current.docId !== job.docId) return;
+    current.pollingStopped = true;
+    current.error = e instanceof Error ? e.message : "状态查询中断";
+  }
+}
 async function upload(file?: File) {
+  const kb = props.kb,
+    sourceId = source.value;
+  importAbort?.abort();
+  const controller = new AbortController();
+  const serial = ++importSerial;
+  importAbort = controller;
   const form = new FormData();
-  form.append("kb_id", props.kb);
-  form.append("source_id", source.value);
+  form.append("kb_id", kb);
+  form.append("source_id", sourceId);
   if (file) form.append("file", file);
   else form.append("text", text.value);
-  const doc = await api<Model["Document"]>("/chat-imports", "POST", form);
-  const state = await api<Model["Document"]>("/documents/" + doc.doc_id);
+  const doc = await api<Model["Document"]>(
+    "/chat-imports",
+    "POST",
+    form,
+    { signal: controller.signal },
+  );
+  if (serial !== importSerial || !alive) return;
+  const job: ImportJob = {
+    docId: doc.doc_id,
+    filename: doc.filename,
+    status: doc.status,
+    error: "",
+    pollingStopped: false,
+  };
+  importJob.value = job;
   emit("changed");
   text.value = "";
   showImport.value = false;
-  await refresh();
-  if (state.status === "failed") {
-    ElMessage.error(
-      (state.error_message || "聊天记录处理失败") + "，请到资料页重试。",
-    );
-  } else if (state.status === "ready") {
-    ElMessage.success("已导入聊天记录");
-  } else {
-    ElMessage.info("处理中，请在资料页查看状态");
-  }
+  void followDocument(job, serial, kb, sourceId, controller);
 }
 function pick(e: Event) {
   const input = e.target as HTMLInputElement,
@@ -114,16 +186,46 @@ async function locate(id: string) {
 }
 async function review() {
   const evidence = chosen.value;
-  const [suggestion] = await api<Suggestion[]>("/task-suggestions", "POST", {
+  const suggestions = await api<Suggestion[]>("/task-suggestions", "POST", {
     kb_id: props.kb,
     source_id: source.value,
     msg_ids: evidence.map((m) => m.msg_id),
   } satisfies Model["SuggestionInput"]);
-  if (!suggestion) {
+  if (!suggestions.length) {
     ElMessage.info("未发现明确任务，请选择包含行动要求的消息。");
     return;
   }
-  emit("review", suggestion, evidence);
+  emit("review", suggestions, evidence);
+}
+async function changeSource() {
+  importSerial++;
+  importAbort?.abort();
+  importAbort = undefined;
+  importJob.value = undefined;
+  text.value = "";
+  await refresh();
+}
+async function retryImport() {
+  const job = importJob.value;
+  if (!job) return;
+  const controller = new AbortController();
+  importAbort?.abort();
+  importAbort = controller;
+  const serial = ++importSerial;
+  if (job.status === "failed") {
+    const retried = await api<Model["Document"]>(
+      "/documents/" + job.docId + "/retry",
+      "POST",
+      undefined,
+      { signal: controller.signal },
+    );
+    job.status = retried.status;
+  } else {
+    job.status = "pending";
+  }
+  job.error = "";
+  job.pollingStopped = false;
+  void followDocument(job, serial, props.kb, source.value, controller);
 }
 </script>
 <template>
@@ -165,10 +267,7 @@ async function review() {
           v-model="source"
           aria-label="当前会话"
           :disabled="busy"
-          @change="
-            text = '';
-            run(refresh);
-          "
+          @change="run(changeSource)"
         >
           <option v-for="s in sources" :key="s.source_id" :value="s.source_id">
             {{ s.name }} · {{ s.kind === "group" ? "群聊" : "私聊" }} ·
@@ -204,6 +303,29 @@ async function review() {
             @change="pick"
           />
         </div>
+      </div>
+      <div v-if="importJob" class="panel import-status" role="status">
+        <b>{{ importJob.filename }}</b>
+        <span>
+          {{
+            importJob.status === "ready"
+              ? "已可用"
+              : importJob.status === "failed"
+                ? "处理失败"
+                : importJob.pollingStopped
+                  ? "状态查询中断"
+                  : "处理中（可离开本页，系统会保存批次状态）"
+          }}
+        </span>
+        <span v-if="importJob.error" class="error-text">{{
+          importJob.error
+        }}</span>
+        <el-button
+          v-if="importJob.status === 'failed' || importJob.pollingStopped"
+          :disabled="busy"
+          @click="run(retryImport)"
+          >{{ importJob.status === "failed" ? "重试处理" : "重新查询" }}</el-button
+        >
       </div>
       <template v-if="rows.length">
         <div class="row">

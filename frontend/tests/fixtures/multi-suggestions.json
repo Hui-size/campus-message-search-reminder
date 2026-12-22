@@ -1,0 +1,27 @@
+{
+  "code": "OK",
+  "message": "成功",
+  "request_id": "00000000-0000-4000-8000-000000000810",
+  "data": [
+    {
+      "title": "提交项目报告",
+      "assignee": "蓝组",
+      "location": "学习通",
+      "evidence_ids": ["00000000-0000-4000-8000-000000000805"],
+      "due_at": "2026-12-25T17:00:00+08:00",
+      "remind_at": null,
+      "needs_review": true,
+      "reason": "请核对任务归属并选择提醒时间"
+    },
+    {
+      "title": "报名答辩",
+      "assignee": "红组",
+      "location": "",
+      "evidence_ids": ["00000000-0000-4000-8000-000000000806"],
+      "due_at": "2026-12-26T12:00:00+08:00",
+      "remind_at": null,
+      "needs_review": true,
+      "reason": "请核对任务归属并选择提醒时间"
+    }
+  ]
+}
