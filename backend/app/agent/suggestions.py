@@ -28,11 +28,12 @@ _REL_DAY_RE = re.compile(
 )
 _BARE_TIME_RE = re.compile(r"(?<!\d)(\d{1,2})\s*[:：]\s*(\d{2})(?!\d)")
 _ACTION_RE = re.compile(
-    r"提交|上交|交到|交至|报名|参加|开会|缴费|完成|准备|截止|"
+    r"提交|上交|交到|交至|报名|参加|开会|缴费|完成|准备|截止|领取|签到|集合|"
     r"改到|改为|改成|改至|再次改|延期|推迟|取消|不用交|不必交|作废|不交了"
 )
-_RESCHEDULE_RE = re.compile(r"改到|改为|改成|改至|再次改|延期|推迟")
-_CANCEL_RE = re.compile(r"取消|不用交|不必交|作废|不交了|不用提交")
+_RESCHEDULE_RE = re.compile(r"改到|改为|改成|改至|再次改|延期|推迟|提前至|提前到|调整为|调整至|延至|改期|顺延|更正为")
+_CANCEL_RE = re.compile(r"取消|不用交|不必交|作废|不交了|不用提交|无需提交|不再提交")
+_CHANNEL_CHANGE = re.compile(r"(?:地点|平台|渠道|提交方式|交付方式)\s*(?:改为|改成|调整为|改到|改至|更正为)\s*([\w-]{2,40})")
 _VAGUE_RE = re.compile(r"待定|另行通知|再通知|未定|不确定|下周")
 _NOTE_RE = re.compile(r"方式不变|不变|同上|照旧")
 
@@ -68,8 +69,51 @@ def _valid_time(hour, minute):
     return 0 <= hour <= 23 and 0 <= minute <= 59
 
 
+_CLOCK = re.compile(
+    r"(?<!\d)(凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*"
+    r"(\d{1,2}|[零一二两三四五六七八九十]{1,3})\s*"
+    r"(?:[点时](半|整|\d{1,2}分?|[零一二两三四五六七八九十]{1,3}分)?|[:：](\d{2}))(?!\d)"
+)
+
+
+def _number(number):
+    if number.isdigit():
+        return int(number)
+    digits = "零一二三四五六七八九"
+    number = number.replace("两", "二").lstrip("零") or "零"
+    if "十" in number:
+        tens, units = number.split("十", 1)
+        return digits.index(tens or "一") * 10 + digits.index(units or "零")
+    if len(number) != 1:
+        raise ValueError("invalid clock")
+    return digits.index(number)
+
+
+def _clock(match):
+    period, number, spoken, minutes = match.groups()
+    hour = _number(number)
+    minute = 30 if spoken == "半" else _number(minutes or (spoken or "").rstrip("分整") or "0")
+    if period in ("下午", "晚上", "傍晚") and 1 <= hour < 12:
+        hour += 12
+    elif period == "中午" and 1 <= hour <= 3:
+        hour += 12
+    elif period == "凌晨" and hour == 12:
+        hour = 0
+    elif period in ("上午", "早上", "凌晨") and hour > 12:
+        hour = 99
+    return f" {hour:02d}:{minute:02d}"
+
+
 def _extract_due(body, sent):
     """返回 (最后一个明确截止时间, 是否出现无效日期或时刻)。"""
+    body = re.sub(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})[日号]", r"\1-\2-\3 ", body)
+    body = re.sub(r"(\d{1,2})\s*月\s*(\d{1,2})号", r"\1月\2日", body)
+    body = re.sub(r"(今|明|后)(早|晚)", lambda m: m[1] + "天" + m[2] + "上", body)
+    body = re.sub(r"((?:周|星期)[一二三四五六日天])(?=[一二两三四五六七八九十])", r"\1 ", body)
+    try:
+        body = _CLOCK.sub(_clock, body)
+    except ValueError:
+        return None, True
     candidates = []
     invalid = False
     covered = []
@@ -113,7 +157,10 @@ def _extract_due(body, sent):
         if prefix is None:
             single = match.group("prefix")
             prefix = "本周" if single in ("本", "这") else "下周" if single == "下" else None
-        day_value = _weekday_day(sent, prefix, weekday)
+        try:
+            day_value = _weekday_day(sent, prefix, weekday)
+        except OverflowError:
+            return None, True
         if match.group("hour") is None:
             continue
         add(
@@ -126,7 +173,10 @@ def _extract_due(body, sent):
     for match in _REL_DAY_RE.finditer(body):
         covered.append(match.span())
         offset = {"今天": 0, "明天": 1, "后天": 2}[match.group(1)]
-        day_value = sent.date() + timedelta(days=offset)
+        try:
+            day_value = sent.date() + timedelta(days=offset)
+        except OverflowError:
+            return None, True
         if match.group(2) is None:
             continue
         add(day_value, int(match.group(2)), int(match.group(3)), match.start())
@@ -140,6 +190,10 @@ def _extract_due(body, sent):
 
     if invalid:
         return None, True
+    if len(set(_BARE_TIME_RE.findall(body))) > 1 and not _RESCHEDULE_RE.search(body):
+        return None, False
+    if len({value for _, value in candidates}) > 1 and not _RESCHEDULE_RE.search(body):
+        return None, False
     if not candidates:
         return None, False
     return max(candidates, key=lambda item: item[0])[1], False
@@ -151,6 +205,8 @@ def _extract_assignee(body):
 
 
 def _topic(body):
+    if "教材" in body:
+        return "教材"
     if "答辩" in body:
         return "答辩"
     if "实验报告" in body:
@@ -173,6 +229,8 @@ def _topic(body):
 
 
 def _title(body):
+    if "领取" in body and "教材" in body:
+        return "领取教材"
     if "答辩" in body:
         if "报名" in body:
             return "报名答辩"
@@ -229,6 +287,7 @@ class _Task:
         self.is_update = False
         self.ambiguous = False
         self.sender = sender
+        self.conflict = False
 
 
 def _find_task(tasks, by_key, assignee, topic):
@@ -243,7 +302,7 @@ def _find_task(tasks, by_key, assignee, topic):
         ]
         if len(candidates) == 1:
             return candidates[0], False
-        return None, False
+        return None, len(candidates) > 1
     if topic == "报告":
         candidates = [
             item
@@ -274,7 +333,9 @@ def _reason(task):
     if not task.assignee:
         parts.append("负责人未明确")
     if task.ambiguous:
-        parts.append("同一组存在多个报告，无法自动判断对应事项，请核对")
+        parts.append("对应事项或通知人不明确，无法自动匹配，请核对原通知")
+    if task.conflict:
+        parts.append("不同通知的截止时间冲突，未明确改期，请核对原消息")
     if task.due is None:
         if task.invalid_time and task.cleared_due is not None:
             parts.append(
@@ -328,44 +389,72 @@ def _order_key(item):
     )
 
 
-def suggest(rows):
+def _clauses(rows, hints):
+    for ref, row in sorted(enumerate(rows, 1), key=lambda pair: _order_key(pair[1])):
+        hint = hints.get(ref)
+        body = row.get("body", "")
+        parts = [p.strip() for p in re.split(r"[;；\n]", body) if p.strip()]
+        if len(parts) > 1 and all(_ACTION_RE.search(p) or _RESCHEDULE_RE.search(p) for p in parts):
+            for part in parts:
+                yield row, part, hint if hint and hint.action in part else None
+        else:
+            yield row, body.strip(), hint
+
+
+def suggest(rows, *, hints=None, cancelled=None):
     """rows 是已经授权的 ChatMessage 列表，只返回建议，不写库。"""
-    ordered = sorted(rows, key=_order_key)
     tasks = []
     by_key = {}
 
-    for row in ordered:
-        body = row.get("body", "").strip()
+    for row, body, hint in _clauses(rows, hints or {}):
         if not body or body.endswith(("？", "?")):
             continue
 
         sent = _parse_sent(row["sent_at"])
-        assignee = _extract_assignee(body)
+        assignee = _extract_assignee(body) or (hint.assignee if hint else "")
         topic = _topic(body)
         due, invalid = _extract_due(body, sent)
-        location = _location(body)
-        action = bool(_ACTION_RE.search(body))
-        if not action and not location:
-            continue
-
-        is_update = bool(_RESCHEDULE_RE.search(body))
+        channel = _CHANNEL_CHANGE.search(body)
+        location = channel[1] if channel else _location(body) or (hint.location if hint else "")
+        is_update = bool(_RESCHEDULE_RE.search(body)) and not (channel and due is None)
         is_cancel = bool(_CANCEL_RE.search(body))
+        rule_action = _ACTION_RE.search(body)
+        action = bool(rule_action or hint or is_update)
+        if not action and not location and not is_cancel:
+            continue
         is_note = bool(_NOTE_RE.search(body))
         msg_id = row["msg_id"]
         sender = row.get("sender", "")
 
         task, ambiguous = _find_task(tasks, by_key, assignee, topic)
-        if task is None and not topic and not assignee:
+        if not topic and not (is_update or is_cancel or is_note or channel) and (
+            hint or (action and not location)
+        ):
+            task, ambiguous = None, False
+        follow_up = is_update or is_cancel or (location and not hint) or is_note
+        if task is None and not topic and not assignee and follow_up:
             if len(tasks) == 1:
                 task = tasks[0]
             else:
                 matches = [item for item in tasks if item.sender == sender]
                 if len(matches) == 1:
                     task = matches[0]
+                elif tasks:
+                    ambiguous = True
+
+        # A different sender cannot silently change or cancel someone else's notice.
+        if task and task.sender != sender and (is_update or is_cancel or channel):
+            task, ambiguous = None, True
 
         if is_cancel:
             if task is not None:
                 task.cancelled = True
+                task.evidence_ids.append(msg_id)
+            continue
+
+        if channel and not is_update:
+            if task is not None:
+                task.location = location
                 task.evidence_ids.append(msg_id)
             continue
 
@@ -375,12 +464,12 @@ def suggest(rows):
             continue
 
         has_task_intent = action and (
-            bool(topic) or bool(assignee) or due is not None or invalid or "请" in body
+            bool(topic) or bool(assignee) or due is not None or invalid or "请" in body or hint
         )
         is_detail = not is_update and not has_task_intent and bool(location)
         if is_detail:
             target = task
-            if target is None and tasks:
+            if target is None and tasks and not assignee and not topic:
                 sender_matches = [item for item in tasks if item.sender == sender]
                 if len(sender_matches) == 1:
                     target = sender_matches[0]
@@ -393,8 +482,8 @@ def suggest(rows):
             continue
 
         if task is None and ambiguous:
-            title = f"{topic}改期（待核对）" if is_update else f"{topic}（待核对）"
-            task = _Task(title, assignee, topic, due, msg_id, sender)
+            title = (topic or assignee or "事项") + ("改期" if is_update else "") + "（待核对）"
+            task = _Task(title, assignee, topic, None, msg_id, sender)
             task.ambiguous = True
             task.is_update = is_update
             task.invalid_time = invalid
@@ -418,6 +507,7 @@ def suggest(rows):
                 if topic:
                     by_key[(assignee, topic)] = task
             else:
+                task.conflict = False
                 if due is not None:
                     task.old_due = task.due
                     task.due = due
@@ -432,14 +522,15 @@ def suggest(rows):
                     task.invalid_time = invalid
                     task.has_vague_time = not invalid
                     task.update_sent = sent
-                if location and not task.location:
+                if location and (channel or not task.location):
                     task.location = location
                 task.is_update = True
                 task.evidence_ids.append(msg_id)
             continue
 
-        if task is None:
-            task = _Task(_title(body), assignee, topic, due, msg_id, sender)
+        if task is None or task.cancelled:
+            title = hint.action if hint and (not topic or not rule_action) else _title(body)
+            task = _Task(title, assignee, topic, due, msg_id, sender)
             task.invalid_time = invalid
             task.has_vague_time = due is None and bool(_VAGUE_RE.search(body))
             if location:
@@ -448,8 +539,10 @@ def suggest(rows):
             if topic:
                 by_key[(assignee, topic)] = task
         else:
-            if due is not None:
-                task.old_due = task.due
+            if due is not None and task.due is not None and task.due != due:
+                task.conflict = True
+                task.due = None
+            elif due is not None and not task.conflict:
                 task.due = due
                 task.update_sent = sent
                 task.invalid_time = False
@@ -460,6 +553,8 @@ def suggest(rows):
     result = []
     for task in tasks:
         if task.cancelled:
+            if cancelled is not None:
+                cancelled.append(task.evidence_ids)
             continue
         result.append(
             {
@@ -470,7 +565,7 @@ def suggest(rows):
                 "remind_at": None,
                 "needs_review": True,
                 "reason": _reason(task),
-                "evidence_ids": task.evidence_ids,
+                "evidence_ids": list(dict.fromkeys(task.evidence_ids)),
             }
         )
     return result

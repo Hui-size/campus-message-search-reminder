@@ -126,7 +126,8 @@ class PersistentWorkspace:
         self.user = dict(user)
         self.busy = busy if busy is not None else set()
         self.rag = rag_factory(self, self)
-        self.agent = AgentService(self.rag, self, self)
+        provider = self.rag.provider if db.settings.rag_mode == "real" else None
+        self.agent = AgentService(self.rag, self, self, provider=provider)
 
     # ------------------------------------------------------------------ scope
     def _kb(self, connection, kb_id: str, *, lock=False) -> dict:
@@ -950,11 +951,11 @@ class PersistentWorkspace:
             )
         return sorted(result, key=lambda row: row["_sort"])
 
-    def suggest_tasks(self, data: dict) -> list[dict]:
+    async def extract_tasks(self, data: dict):
         rows = self.evidence(data["kb_id"], data["msg_ids"], data["source_id"])
         for row in rows:
             row.pop("_sort", None)
-        return self.agent.suggest_tasks(rows)
+        return await self.agent.extract(rows)
 
     # -------------------------------------------------------------- reminders
     @staticmethod

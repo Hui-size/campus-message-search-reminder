@@ -22,6 +22,7 @@ import {
   patchFromDiff,
   reminderForm,
   suggestionForm,
+  taskWarnings,
   validateTaskForm,
   type FieldDiff,
   type TaskDraft,
@@ -75,6 +76,14 @@ const targetOptions = computed(() =>
   items.value.filter((task) => task.status === "pending"),
 );
 const validation = computed(() => validateTaskForm(form.value));
+const scheduleWarnings = computed(() =>
+  taskWarnings(
+    form.value,
+    items.value,
+    baseSnapshot.value?.reminder_id,
+    activeDraft.value?.suggestion.evidence_ids,
+  ),
+);
 const differences = computed<FieldDiff[]>(() =>
   baseSnapshot.value
     ? diffReminder(baseSnapshot.value, form.value)
@@ -474,14 +483,14 @@ async function save() {
         </div>
         <div class="model-times">
           <span>
-            模型截止：
+            建议截止：
             <time v-if="draft.suggestion.due_at" :datetime="draft.suggestion.due_at">{{
               displayTime(draft.suggestion.due_at)
             }}</time>
             <b v-else>未提供，需补填</b>
           </span>
           <span>
-            模型提醒：
+            建议提醒：
             <time v-if="draft.suggestion.remind_at" :datetime="draft.suggestion.remind_at">{{
               displayTime(draft.suggestion.remind_at)
             }}</time>
@@ -605,7 +614,7 @@ async function save() {
     >
       <p v-if="activeDraft" class="dialog-reason">
         <el-tag v-if="activeDraft.suggestion.needs_review" type="warning"
-          >模型提示需核对</el-tag
+          >请核对原消息</el-tag
         >
         {{ activeDraft.suggestion.reason }}
       </p>
@@ -643,6 +652,9 @@ async function save() {
         若这是改期通知，可在上方明确选择要更新的旧待办；确认后保留同一 ID 和确认记录。
       </p>
 
+      <div v-if="scheduleWarnings.length" class="conflict-panel" role="status">
+        <p v-for="(warning, index) in scheduleWarnings" :key="index">{{ warning }}</p>
+      </div>
       <div v-if="conflict" class="conflict-panel" role="alert">
         <strong>{{
           conflict.kind === "request" ? "确认编号冲突" : "版本冲突（409）"

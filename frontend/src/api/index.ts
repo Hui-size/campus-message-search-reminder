@@ -51,6 +51,8 @@ http.interceptors.response.use(
   (r) => {
     if (r.config.url === "/kbs" && r.config.method === "get")
       cloudRag.value = r.headers["x-rag-mode"] === "real";
+    if (r.headers["x-agent-fallback"] === "rules" && !r.data.data?.length)
+      ElMessage.warning("本次已使用本地规则提取，请同时核对原消息。");
     return r;
   },
   (e) => {

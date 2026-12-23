@@ -397,8 +397,11 @@ def create_router(
         )
 
     @router.post("/task-suggestions")
-    async def suggestions(data=body("SuggestionInput"), w=protected):
-        return ok(w.suggest_tasks(data))
+    async def suggestions(response: Response, data=body("SuggestionInput"), w=protected):
+        tasks, warning = await w.extract_tasks(data)
+        if warning:
+            response.headers["X-Agent-Fallback"] = "rules"
+        return ok(tasks)
 
     @router.post("/reminders", status_code=201)
     async def confirm(response: Response, data=body("ReminderInput"), w=protected):

@@ -17,7 +17,7 @@ from app.contracts import (
 from app.core.timefmt import parse_time
 from app.rag.qa import local_evidence
 
-from . import analysis, reports
+from . import analysis, intelligence, reports
 from .suggestions import suggest
 from .tools.search import search
 
@@ -33,7 +33,8 @@ def render(*args, **kwargs):
 
 
 class AgentService:
-    def __init__(self, rag, documents, reader: ChatReader | None = None, reminders=None):
+    def __init__(self, rag, documents, reader: ChatReader | None = None, reminders=None, *, provider=None):
+        self.provider = provider
         self.reader = reader
         self.rag, self.documents = rag, documents
         self.reminders = reminders
@@ -44,6 +45,14 @@ class AgentService:
 
     def suggest_tasks(self, rows: list[ChatMessage]) -> list[Suggestion]:
         return suggest(rows)
+
+    async def extract(self, rows):
+        reading = await intelligence.read(self.provider, rows, "待办")
+        tasks = suggest(rows, hints=reading.hints)
+        for task in tasks:
+            if reading.warning:
+                task["reason"] = (reading.warning + task["reason"])[:500]
+        return tasks, reading.warning
 
     @staticmethod
     def _model_call(label, func, *args, **kwargs):
@@ -91,9 +100,10 @@ class AgentService:
         right = parse_time(second)
         return left is not None and right is not None and left == right
 
-    def _pending(self, rows: list[ChatMessage], confirmed: list[dict]) -> list[dict]:
+    def _pending(self, rows: list[ChatMessage], confirmed: list[dict], hints=None) -> list[dict]:
         result = []
-        for suggestion in self.suggest_tasks(rows):
+        cancelled = []
+        for suggestion in suggest(rows, hints=hints, cancelled=cancelled):
             ids = set(suggestion.get("evidence_ids", []))
             title = suggestion.get("title", "")
             matched = False
@@ -125,12 +135,22 @@ class AgentService:
                         continue
                 else:
                     # 没有明确截止时间时，至少不能包含确认时尚未出现的新证据。
-                    if not title_matches or not ids.issubset(reminder_ids):
+                    if (reminder.get("due_at") or not title_matches
+                            or not ids.issubset(reminder_ids)):
                         continue
                 matched = True
                 break
             if not matched:
                 result.append(suggestion)
+        for chain in cancelled:
+            for item in confirmed:
+                if item.get("status") == "pending" and set(chain).intersection(item["evidence_ids"]):
+                    result.append(dict(
+                        title=item["title"], assignee=item.get("assignee", ""),
+                        location=item.get("location", ""), due_at=None,
+                        evidence_ids=list(dict.fromkeys(chain)),
+                        reason="收到取消通知，已确认待办仍保留，请核对后手动取消。",
+                    ))
         return result
 
     def _chat_sources(self, scope: Scope, filters: ChatFilters, rows: list[dict]) -> list[dict]:
@@ -153,7 +173,12 @@ class AgentService:
         rows = self.reader.select(scope, filters)
         if not rows:
             raise ContractError("NO_EVIDENCE", "时间范围内无聊天消息")
-        result = self._model_call("摘要生成", summarize, rows)
+        reading = await intelligence.read(self.provider, rows, "聊天摘要")
+        result = self._model_call("摘要生成", summarize, rows, hints=reading.hints)
+        if reading.points:
+            result["summary"] = " ".join(reading.points) + "\n" + result["summary"]
+        if reading.warning:
+            result["key_points"].insert(0, reading.warning)
         return dict(
             kb_id=scope["kb_id"],
             source_id=filters["source_id"],
@@ -188,8 +213,11 @@ class AgentService:
             if not rows:
                 raise ContractError("NO_EVIDENCE", "时间范围内无聊天消息")
             sources = self._chat_sources(scope, filters, rows)
+            if len(sources) != len(rows):
+                raise ContractError("NO_EVIDENCE", "原消息已变化，请重新生成报告")
+            reading = await intelligence.read(self.provider, rows, "聊天报告", topic)
             confirmed = self._confirmed(scope, rows)
-            pending = self._pending(rows, confirmed)
+            pending = self._pending(rows, confirmed, reading.hints)
             markdown = self._model_call(
                 "报告生成",
                 render,
@@ -199,19 +227,42 @@ class AgentService:
                 confirmed=confirmed,
                 pending=pending,
             )
-            return {"sources": sources, "warnings": [], "markdown": markdown}
+            return self._draft(markdown, sources, reading)
 
-        evidence = (
-            await self.collect(scope, topic, topic)
-            if mode == "hybrid"
-            else local_evidence(await asyncio.to_thread(self.rag.retrieve, scope, topic))
-        )
+        try:
+            evidence = (
+                await self.collect(scope, topic, topic)
+                if mode == "hybrid"
+                else local_evidence(await asyncio.to_thread(self.rag.retrieve, scope, topic))
+            )
+        except ContractError as exc:
+            if self.provider is None or exc.code not in {"MODEL_UNAVAILABLE", "INDEX_UNAVAILABLE"}:
+                raise
+            from app.rag.retrieval.lexical import bm25
+
+            chunks = self.documents.ready_chunks(scope)
+            ids = await asyncio.to_thread(bm25, chunks, topic, chat=True)
+            lookup = {c["chunk_id"]: c for c in chunks}
+            evidence = local_evidence([{"chunk": lookup[i]} for i in ids[:3]])
+            evidence["warnings"].append("检索服务异常，已使用本地关键词检索。")
         if not evidence["sources"]:
             raise ContractError("NO_EVIDENCE", "没有可用资料")
         markdown = self._model_call(
             "报告生成", render, topic, evidence["sources"]
         )
-        return dict(evidence, markdown=markdown)
+        reading = await intelligence.read(self.provider, evidence["sources"], "资料报告", topic)
+        draft = self._draft(markdown, evidence["sources"], reading)
+        draft["warnings"].extend(evidence["warnings"])
+        return draft
+
+    @staticmethod
+    def _draft(markdown, sources, reading):
+        if reading.points:
+            title, rest = markdown.split("\n", 1)
+            points = "\n".join("- " + item for item in reading.points)
+            markdown = f"{title}\n\n## 要点概览\n\n{points}\n{rest}"
+        warnings = [reading.warning] if reading.warning else []
+        return dict(sources=sources, warnings=warnings, markdown=markdown)
 
     def export_markdown(self, markdown: str) -> bytes:
         return markdown.encode("utf8")

@@ -5,9 +5,24 @@ import {
   createTaskDraft,
   diffReminder,
   formForExisting,
+  taskWarnings,
   patchFromDiff,
   validateTaskForm,
 } from "../src/domain/tasks.ts";
+
+test("冲突改期不会回填旧截止，提示重复证据和同刻待办", () => {
+  const item = {
+    reminder_id: "t1", title: "报告", status: "pending", evidence_ids: ["m1"],
+    due_at: "2026-12-25T09:00:00Z", remind_at: "2026-12-25T08:00:00Z",
+  };
+  const form = formForExisting({ title: "报告", due_at: null }, item);
+  assert.equal(form.due, "");
+  assert.match(taskWarnings(form, [item], "", ["m1"])[0], /更新已有待办/);
+  form.due = "2026-12-25T17:00";
+  assert.match(taskWarnings(form, [item])[0], /这个时间截止/);
+  assert.deepEqual(taskWarnings(form, [item], "t1"), []);
+  assert.deepEqual(taskWarnings(form, [{ ...item, status: "cancelled" }]), []);
+});
 import {
   displayTime,
   fromShanghaiInput,

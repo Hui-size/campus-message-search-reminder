@@ -4,7 +4,7 @@ import re
 
 from app.core.timefmt import format_beijing
 
-from .suggestions import suggest
+from .suggestions import _CANCEL_RE, _RESCHEDULE_RE, suggest
 
 
 def _moment(value):
@@ -17,18 +17,18 @@ _NOTICE_RE = re.compile(
 
 
 def _last_notice(rows, suggestions):
-    for row in reversed(rows):
-        if _NOTICE_RE.search(row.get("body", "")):
-            return row
     evidence = {
         msg_id
         for item in suggestions
         for msg_id in item.get("evidence_ids", [])
     }
-    chosen = [row for row in rows if row["msg_id"] in evidence] or rows
-    if not chosen:
-        return None
-    return chosen[-1]
+    for row in reversed(rows):
+        body = row.get("body", "")
+        if row["msg_id"] in evidence or any(
+            pattern.search(body) for pattern in (_NOTICE_RE, _RESCHEDULE_RE, _CANCEL_RE)
+        ):
+            return row
+    return rows[-1] if rows else None
 
 
 def _unique(items):
@@ -51,9 +51,9 @@ def _summary_keywords(rows, suggestions):
     return _unique(words)
 
 
-def summarize_chat(rows):
+def summarize_chat(rows, hints=None):
     """摘要必须覆盖末条通知，即使最后一条只是“收到”。"""
-    suggestions = suggest(rows)
+    suggestions = suggest(rows, hints=hints)
     first = rows[0]["sent_at"]
     last_row = rows[-1]["sent_at"]
     parts = [
@@ -111,8 +111,8 @@ def summarize_document(pages):
     }
 
 
-def summarize(items):
+def summarize(items, *, hints=None):
     """兼容旧调用：聊天行含 body，文档页含 text。"""
     if items and "body" in items[0]:
-        return summarize_chat(items)
+        return summarize_chat(items, hints)
     return summarize_document(items)

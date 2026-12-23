@@ -528,7 +528,7 @@ onBeforeUnmount(() => {
         >
       </el-radio-group>
       <p v-if="cloudRag" class="panel notice" role="status">
-        云端问答已开启。导入时会发送正文生成向量，问答时会发送问题、相关摘录和近期对话。请仅使用已获授权的脱敏资料。
+        云端问答已开启。导入会发送正文，问答会发送问题、相关摘录和近期对话。提取待办、摘要与报告会发送所选范围内的消息或资料及报告主题。请仅使用已获授权的脱敏资料。
       </p>
       <Inbox
         :key="session.kb"

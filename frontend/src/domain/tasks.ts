@@ -89,7 +89,7 @@ export function createTaskDraft(
 
 /**
  * When updating an existing task, non-empty model fields replace its values;
- * omitted model fields keep the current task values for explicit comparison.
+ * Never restore a stale deadline when the new notice has no reliable time.
  */
 export function formForExisting(
   suggestion: Suggestion,
@@ -99,13 +99,29 @@ export function formForExisting(
     title: suggestion.title || reminder.title,
     assignee: suggestion.assignee || reminder.assignee,
     location: suggestion.location || reminder.location,
-    due: suggestion.due_at
-      ? toShanghaiInput(suggestion.due_at)
-      : toShanghaiInput(reminder.due_at),
+    due: toShanghaiInput(suggestion.due_at),
     remind: suggestion.remind_at
       ? toShanghaiInput(suggestion.remind_at)
       : toShanghaiInput(reminder.remind_at),
   };
+}
+
+export function taskWarnings(
+  form: TaskForm,
+  tasks: Reminder[],
+  targetId = "",
+  evidence: string[] = [],
+) {
+  const warnings: string[] = [];
+  for (const task of tasks) {
+    if (task.status !== "pending" || task.reminder_id === targetId) continue;
+    if (evidence.some((id) => task.evidence_ids.includes(id))) {
+      warnings.push(`「${task.title}」已引用相同消息，截止于 ${displayTime(task.due_at)}。若为改期，请选择更新已有待办。`);
+    } else if (form.due && form.due === toShanghaiInput(task.due_at)) {
+      warnings.push(`「${task.title}」也在这个时间截止，请核对安排。`);
+    }
+  }
+  return warnings;
 }
 
 export function validateTaskForm(form: TaskForm) {
