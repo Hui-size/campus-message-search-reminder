@@ -43,15 +43,8 @@ async def evaluate(index):
     )
     extra = "2026-12-23 10:00 | 张老师 | 蓝组报告再次改至 12 月 29 日 16:00 截止。"
     other = "2026-12-21 10:00 | 张老师 | 蓝组项目报告仅在北楼 302 提交。"
-    await asyncio.to_thread(
-        provider.embed_sync,
-        [
-            line.split("|", 2)[2].strip()
-            for line in (sample + "\n" + extra + "\n" + other).splitlines()
-        ],
-    )
-    w.import_chat(kb, a, sample)
-    second = w.import_chat(kb, b, other)
+    await asyncio.to_thread(w.import_chat, kb, a, sample)
+    second = await asyncio.to_thread(w.import_chat, kb, b, other)
     base = {"source_id": a}
     midnight = "2026-12-22T00:00:00+08:00"
     question = "老师让蓝组交的那个文件，最后什么时候交，交到哪？"
@@ -74,21 +67,23 @@ async def evaluate(index):
     failures = []
     for n, (q, filters, expected) in enumerate(cases, 1):
         if n == 8:
-            w.import_chat(kb, a, extra)
+            await asyncio.to_thread(w.import_chat, kb, a, extra)
         if n == 10:
             w.remove(second["doc_id"])
-        labels = {
-            c["chunk_id"]: ("B" if f == b else str(i))
-            for f in (a, b)
-            for i, (c, _) in enumerate(w.inbox.candidates(scope, {"source_id": f}), 1)
-        }
+        labels, messages = {}, {}
+        for f in (a, b):
+            for i, row in enumerate(w.inbox.select(scope, {"source_id": f}), 1):
+                messages[row["msg_id"]] = "B" if f == b else str(i)
+            for c, cite in w.inbox.candidates(scope, {"source_id": f}):
+                cid = c["chunk_id"]
+                labels[cid] = labels.get(cid, "") + messages[cite["msg_id"]]
         hits, trace = await asyncio.to_thread(w.rag.diagnose, scope, q, 3, filters)
         evidence = local_evidence(hits, filters)
 
         def order(ids):
-            return "".join(labels[i] for i in ids) or "-"
+            return "/".join(labels[i] for i in ids) or "-"
 
-        refs = order(h["chunk"]["chunk_id"] for h in hits)
+        refs = "".join(messages[h["chat"]["msg_id"]] for h in hits) or "-"
         ok = refs in {"1", "13"} if n == 2 else refs == expected
         allowed = {c["chunk_id"] for c, _ in w.inbox.candidates(scope, filters)}
         assert set(trace["bm25"]) | set(trace["milvus"]) <= allowed

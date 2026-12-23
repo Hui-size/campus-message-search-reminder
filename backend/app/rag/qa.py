@@ -55,13 +55,15 @@ class RagService(MockIndex):
                 raise ContractError("INDEX_UNAVAILABLE", "未配置聊天检索")
             pool = ChatPool(self.reader, scope, filters)
             scores = {
-                cid: 0.9 if relevant(query, chunk["text"]) else 0.0
-                for cid, chunk in pool.chunks.items()
+                (chunk["chunk_id"], cite["msg_id"]): (
+                    0.9 if relevant(query, chunk["text"]) else 0.0
+                )
+                for chunk, cite in pool.pairs
             }
             return pool.select(
                 query,
                 scores,
-                {cid: 2 / (61 + i) for i, cid in enumerate(scores)},
+                {cid: 2 / (61 + i) for i, cid in enumerate(pool.chunks)},
                 0.5,
                 top_k,
             )

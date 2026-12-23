@@ -64,10 +64,10 @@ YYYY-MM-DD HH:MM | 发送人 | 正文
 - 按 `sent_at`、`seq` 排序；普通短消息可共享块，`position` 从 0 递增。
 - 超长消息按 `max_chars` 拆成多个块，仍关联同一 `msg_id`。
 - 每条映射提供 `excerpt`、原文 `body_start/body_end`、块内 `chunk_start/chunk_end`、`position`、`is_partial`。
-- 默认参数：`max_chars=500`、`max_messages=8`、`gap_seconds=1800`、`separator="\n"`；上线前需与后端和 RAG 负责人确认。
-- 函数不生成 `chunk_id`；服务层可用稳定的 `chunk_key` 在重试时复用 ID。
+- 默认参数：`max_chars=500`、`max_messages=8`、`gap_seconds=1800`、`separator="\n"`。
+- 函数不生成 `chunk_id`；服务层在首次导入时分配 ID，重试时读取已有块。
 
-当前共享服务层仍使用旧的“每条消息切 500 字、`position=0`”路径，尚未调用 `plan_chat_chunks()`。接入前需要解决多消息块的引用摘录问题：不能把整块文本当作每条消息的 `excerpt`，否则按发送人筛选可能泄漏同块其他人的正文。建议由后端评估增加摘录/偏移列，或在服务层按映射重建摘录。
+模拟和持久化导入统一调用 `services/chat_batch.py`。索引每块写入一次，检索候选按消息映射返回。共享块中每条消息均完整保存，摘录直接取该条原文，多行正文无需按换行反拆。超长消息独占一个或多个块，摘录取对应片段。筛选后仅保留范围内的消息参与文本重排和引用。详见[分组验收](qa/documents-chat.md#43-分组验收)。
 
 ## 5. 接入与重试验收
 

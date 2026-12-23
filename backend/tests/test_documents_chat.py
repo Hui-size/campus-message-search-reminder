@@ -594,7 +594,7 @@ def test_import_retry_delete_and_a9_evidence_expiry(monkeypatch):
     scope = w.repo.scope(kb)
     source = w.inbox.create(kb, "课程群", "group", "Asia/Shanghai")["source_id"]
     write = Mock(
-        side_effect=[ContractError("INDEX_UNAVAILABLE", "写入失败"), 5]
+        side_effect=[ContractError("INDEX_UNAVAILABLE", "写入失败"), 2]
     )
     monkeypatch.setattr(w.rag, "index_documents", write)
 

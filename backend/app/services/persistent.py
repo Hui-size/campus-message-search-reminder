@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import secrets
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.agent.workflow import AgentService
@@ -29,11 +29,11 @@ from app.db.tables import (
     reports,
     users,
 )
-from app.documents.parsers.chat import parse_chat
 from app.documents.parsers.mock import parse
 from app.documents.splitter import split
 from app.rag.chat import bounds
 from app.rag.qa import RagService
+from app.services.chat_batch import build_chat_batch
 
 LIMIT = 2 * 1024 * 1024
 ATTACHMENT_LIMIT = 20 * 1024 * 1024
@@ -600,7 +600,6 @@ class PersistentWorkspace:
         )
         raw = normalized.encode("utf8")
         digest = sha256(raw).hexdigest()
-        parsed = parse_chat(normalized)
         doc_id, created = uid(), _utc_now()
         with self.db.read() as connection:
             group = self._source(connection, kb_id, source_id)
@@ -621,48 +620,13 @@ class PersistentWorkspace:
             source_id=source_id,
             dedup_scope=source_id,
         )
-        msg_rows, chunk_rows, link_rows = [], [], []
-        chunk_index = 0
-        for item in parsed:
-            msg_id = uid()
-            msg_rows.append(
-                dict(
-                    msg_id=msg_id,
-                    user_id=self.user["user_id"],
-                    kb_id=kb_id,
-                    source_id=source_id,
-                    doc_id=doc_id,
-                    seq=item["seq"],
-                    sender=item["sender"],
-                    sent_at=as_db_time(item["sent_at"]),
-                    body=item["body"],
-                )
-            )
-            for start in range(0, len(item["body"]), 500) if item["body"] else []:
-                chunk_id = uid()
-                chunk_rows.append(
-                    dict(
-                        chunk_id=chunk_id,
-                        user_id=self.user["user_id"],
-                        kb_id=kb_id,
-                        doc_id=doc_id,
-                        chunk_index=chunk_index,
-                        text=item["body"][start : start + 500],
-                        page=None,
-                        created_at=created,
-                    )
-                )
-                link_rows.append(
-                    dict(
-                        user_id=self.user["user_id"],
-                        kb_id=kb_id,
-                        doc_id=doc_id,
-                        chunk_id=chunk_id,
-                        msg_id=msg_id,
-                        position=0,
-                    )
-                )
-                chunk_index += 1
+        msg_rows, chunk_rows, link_rows = build_chat_batch(
+            self._key_from_row(doc), source_id, group["name"], normalized
+        )
+        for row in msg_rows:
+            row["sent_at"] = as_db_time(row["sent_at"])
+        for chunk in chunk_rows:
+            chunk["created_at"] = created
         try:
             with self.db.write() as connection:
                 self._source(connection, kb_id, source_id)
@@ -824,19 +788,27 @@ class PersistentWorkspace:
                 conditions.append(chat_messages.c.sent_at >= _boundary_naive(start))
             if end is not None:
                 conditions.append(chat_messages.c.sent_at < _boundary_naive(end))
+            # Check the unfiltered mapping, even if only one sender is selected.
+            # Position 1 exists only in a shared block. Single-message blocks
+            # already contain the exact excerpt (including legacy long parts).
+            sibling = chunk_messages.alias()
+            shared = select(1).where(
+                sibling.c.chunk_id == chunks.c.chunk_id,
+                sibling.c.position == 1,
+            ).exists()
+            excerpt = case((shared, chat_messages.c.body), else_=chunks.c.text)
             rows = (
                 connection.execute(
                     select(
                         chunks.c.chunk_id,
                         chunks.c.chunk_index,
-                        chunks.c.text.label("chunk_text"),
+                        excerpt.label("excerpt"),
                         chunks.c.page,
                         chat_messages.c.msg_id,
                         chat_messages.c.doc_id,
                         chat_messages.c.seq,
                         chat_messages.c.sender,
                         chat_messages.c.sent_at,
-                        chat_messages.c.body,
                     )
                     .select_from(
                         chunk_messages.join(
@@ -885,7 +857,7 @@ class PersistentWorkspace:
                 doc_id=row["doc_id"],
                 chunk_id=row["chunk_id"],
                 chunk_index=row["chunk_index"],
-                text=row["chunk_text"],
+                text=row["excerpt"],
                 source=group["name"],
                 page=row["page"],
             )
@@ -899,7 +871,7 @@ class PersistentWorkspace:
                 chunk_id=row["chunk_id"],
                 sender=row["sender"],
                 sent_at=as_iso(row["sent_at"]),
-                excerpt=row["chunk_text"],
+                excerpt=row["excerpt"],
             )
             pairs.append((chunk, cite))
         return pairs

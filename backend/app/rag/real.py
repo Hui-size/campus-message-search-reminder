@@ -177,17 +177,27 @@ class RealRagService:
         fused = trace["rrf"] = rrf(trace["bm25"], trace["milvus"])
         if not fused:
             return [], trace
-        scores = execute(
-            self.reranker.score, query, [ready[cid]["text"] for cid in fused]
-        )
-        if len(scores) != len(fused) or not all(map(math.isfinite, scores)):
-            raise ContractError("MODEL_UNAVAILABLE", "重排分数无效")
-        ranked = trace["rerank"] = dict(
-            sorted(zip(fused, scores), key=lambda item: -item[1])
-        )
+        # Recall once per block, then rank each authorized message separately.
+        # A matching message must not lend its score to adjacent conversation.
         if pool:
+            slices = {
+                (chunk["chunk_id"], cite["msg_id"]): chunk["text"]
+                for chunk, cite in pool.pairs if chunk["chunk_id"] in fused
+            }
+            texts = list(slices.values())
+        else:
+            texts = [ready[cid]["text"] for cid in fused]
+        scores = execute(self.reranker.score, query, texts)
+        if len(scores) != len(texts) or not all(map(math.isfinite, scores)):
+            raise ContractError("MODEL_UNAVAILABLE", "重排分数无效")
+        if pool:
+            message_scores = dict(zip(slices, scores, strict=True))
+            best = {}
+            for (cid, _), score in message_scores.items():
+                best[cid] = max(score, best.get(cid, score))
+            trace["rerank"] = dict(sorted(best.items(), key=lambda item: -item[1]))
             current_pool = ChatPool(self.reader, scope, filters)
-            selected = pool.select(query, ranked, fused, self.threshold, top_k)
+            selected = pool.select(query, message_scores, fused, self.threshold, top_k)
             current = {
                 (chunk["chunk_id"], cite["msg_id"]): (chunk, cite)
                 for chunk, cite in current_pool.pairs
@@ -203,6 +213,9 @@ class RealRagService:
                 ):
                     return [], trace
             return selected, trace
+        ranked = trace["rerank"] = dict(
+            sorted(zip(fused, scores), key=lambda item: -item[1])
+        )
         current = self._ready(scope)
         return [
             {

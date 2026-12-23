@@ -443,6 +443,62 @@ def test_retry_and_interrupted_recovery(tmp_path):
         assert api.call("POST", f"documents/{failed['doc_id']}/retry", 202)["status"] == "pending"
 
 
+def test_grouped_chat_mapping_after_restart(tmp_path):
+    from app.db.tables import chunk_messages, chunks
+    from app.services.persistent import PersistentWorkspace, load_user
+
+    config = settings(tmp_path)
+    long_body = "甲" * 500 + "乙" * 500 + "尾"
+    text = (
+        "2026-12-21 10:03 | 老师 | 交到学习通\n格式为 PDF\n"
+        "2026-12-21 10:00 | 老师 | 提交报告\n"
+        "2026-12-21 10:00 | 学生 | 私人内容\n"
+        "2026-12-21 10:34 | 老师 | 第二段\n"
+        "2026-12-21 10:35 | 老师 | " + long_body
+    )
+    with TestClient(create_app(settings=config)) as raw:
+        api = Api(raw)
+        account(api)
+        user_id = api.call("GET", "auth/me")["user_id"]
+        kb = api.call("POST", "kbs", 201, json={"name": "分组"})["kb_id"]
+        source = scope(api, kb)["source_id"]
+        doc = api.call("POST", "chat-imports", 202,
+                       data=dict(kb_id=kb, source_id=source, text=text))
+
+    app = create_app(settings=config)
+    with TestClient(app):
+        db = app.state.database
+        w = PersistentWorkspace(db, load_user(db, user_id))
+        key = w.scope(kb)
+        filters = dict(source_id=source)
+        rows = w.select(key, filters)
+        pairs = w.candidates(key, filters)
+        with db.read() as conn:
+            blocks = conn.execute(select(chunks).order_by(chunks.c.chunk_index)).mappings().all()
+            links = conn.execute(select(chunk_messages).where(
+                chunk_messages.c.chunk_id == blocks[0]["chunk_id"]
+            ).order_by(chunk_messages.c.position)).mappings().all()
+        assert [b["text"] for b in blocks] == [
+            "提交报告\n私人内容\n交到学习通\n格式为 PDF", "第二段",
+            "甲" * 500, "乙" * 500, "尾",
+        ]
+        assert [(link["position"], link["msg_id"]) for link in links] == [
+            (i, row["msg_id"]) for i, row in enumerate(rows[:3])
+        ]
+        assert [c["chunk_index"] for c, _ in pairs] == [0, 0, 0, 1, 2, 3, 4]
+        assert all(c["text"] == s["excerpt"] for c, s in pairs)
+        assert {s["msg_id"] for _, s in pairs[4:]} == {rows[-1]["msg_id"]}
+        assert "".join(s["excerpt"] for _, s in pairs[4:]) == long_body
+        narrow = dict(filters, sender="老师", end_at="2026-12-21T02:03:00Z")
+        assert w.candidates(key, narrow) == pairs[:1]
+        assert not w.rag.retrieve(key, "私人内容", filters=narrow)
+        w.delete_document(doc["doc_id"])
+        assert not w.candidates(key, filters)
+        with db.read() as conn:
+            assert not conn.execute(select(chunk_messages)).first()
+            assert not conn.execute(select(chunks)).first()
+
+
 def test_old_attachment_parse_failure_is_retryable(tmp_path):
     with TestClient(create_app(settings=settings(tmp_path))) as raw:
         api = Api(raw)

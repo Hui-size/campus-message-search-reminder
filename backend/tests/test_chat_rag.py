@@ -59,13 +59,35 @@ def test_both_retrievers_use_only_matching_rows(data, monkeypatch):
     hits = rag.retrieve(scope, "蓝组提交报告", filters=filters)
     expected = w.inbox.candidates(scope, filters)
     assert len(expected) == 2
-    assert spy.call_args.args[0] == [c for c, _ in expected]
+    first, second = [c for c, _ in expected]
+    assert first["chunk_id"] == second["chunk_id"]
+    assert spy.call_args.args[0] == [dict(first, text=first["text"] + "\n" + second["text"])]
+    assert rag.reranker.score.call_args.args[1] == [first["text"], second["text"]]
     assert rag.index.search.call_args.kwargs["allowed"] == {
         c["chunk_id"]: c["doc_id"] for c, _ in expected
     }
     assert [h["chat"]["msg_id"] for h in hits] == [s["msg_id"] for _, s in expected]
     assert local_evidence(hits, filters)["warnings"]
     assert all(h["chat"]["source_id"] != b["source_id"] for h in hits)
+
+
+def test_shared_block_has_distinct_message_scores(data):
+    w, scope, a, _ = data
+    rows = w.inbox.select(scope, a)
+    blocks = w.inbox.batch_chunks(w.repo.key(rows[0]["doc_id"]))
+    assert [b["text"] for b in blocks] == [
+        "\n".join(r["body"] for r in part) for part in (rows[:3], rows[3:])
+    ]
+    assert [w.inbox.links[r["msg_id"]][0]["position"] for r in rows] == [0, 1, 2, 0, 1]
+    rag = real(w)
+    rag.reranker.score.side_effect = lambda q, texts: [
+        0.9 if "学习通" in t else 0.1 for t in texts
+    ]
+    for engine in (w.rag, rag):
+        hits = engine.retrieve(scope, "学习通", 10, filters=a)
+        assert [hit["chat"]["msg_id"] for hit in hits] == [rows[2]["msg_id"]]
+        assert hits[0]["chunk"]["chunk_id"] == blocks[0]["chunk_id"]
+        assert hits[0]["chat"]["excerpt"] == rows[2]["body"]
 
 
 def test_mixed_chunk_redacts_before_scoring(data, monkeypatch):
@@ -213,7 +235,7 @@ def test_index_retry_reuses_ids_and_hides_failed_batch(monkeypatch):
     w.repo.kbs[kb] = {}
     scope = w.repo.scope(kb)
     source = w.inbox.create(kb, "课程群", "group", "Asia/Shanghai")["source_id"]
-    write = Mock(side_effect=[ContractError("INDEX_UNAVAILABLE", "写入失败"), 5])
+    write = Mock(side_effect=[ContractError("INDEX_UNAVAILABLE", "写入失败"), 2])
     monkeypatch.setattr(w.rag, "index_documents", write)
     with pytest.raises(ContractError):
         w.import_chat(kb, source, SAMPLE)

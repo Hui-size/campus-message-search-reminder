@@ -158,7 +158,8 @@ class ChatPool:
             return []
 
         def score(i):
-            return ranked.get(self.pairs[i][0]["chunk_id"], 0)
+            chunk, cite = self.pairs[i]
+            return ranked.get((chunk["chunk_id"], cite["msg_id"]), 0)
 
         def text(i):
             return self.pairs[i][0]["text"]

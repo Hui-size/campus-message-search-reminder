@@ -1,5 +1,7 @@
 # 聊天解析、分块与后端接入 v2 实测记录
 
+> 第 1–3 节记录文档模块原始验收。第 4 节起记录在 `stage-1-stable` 基础上完成的服务层接入。
+
 - 日期：2026-12-22（北京时间）
 - 负责人：卢梓铭
 - 分支：`feature/documents`
@@ -89,7 +91,7 @@ PDF 解析、异常与页码的详细记录见 [documents-pdf.md](documents-pdf.
 - 超过 `max_chars` 的长消息拆成多个独立块，仍关联同一 `msg_id`；
 - 每条映射同时给出 `excerpt`、原文 `body_start/body_end`、块内 `chunk_start/chunk_end`、`position`；
 - 不生成 `chunk_id`；服务层可选用 `chunk_key` 在重试时复用 ID；
-- 默认参数为 `max_chars=500`、`max_messages=8`、`gap_seconds=1800`、`separator="\n"`，**上线前需与王俊康、龙智森确认**。
+- 默认参数为 `max_chars=500`、`max_messages=8`、`gap_seconds=1800`、`separator="\n"`，当前导入沿用这些默认值。
 
 ### 3.1 课程群示例
 
@@ -127,18 +129,14 @@ excerpts_for_sender(chunk, "张老师")
 
 ## 4. 接入说明
 
-### 4.1 交给王俊康/龙智森的接入步骤
+### 4.1 导入与检索
 
-1. 解析后为每条消息补上 `user_id`、`kb_id`、`source_id`、`doc_id`、`msg_id`，再调用 `plan_chat_chunks(rows, source_name=群名, config=...)`。
-2. 服务层为每个 `ChatChunkPlan` 分配 `chunk_id`；重试时可使用 `chunk_key` 查回原 ID，避免重复索引。
-3. 落库时 `chunks` 取 `text`、`chunk_index`；`chunk_messages` 至少取每条映射的 `msg_id`、`position`。
-4. 生成引用时，多消息块逐条使用映射的 `excerpt`；长消息段使用该段的 `excerpt`。这样按发送人筛选不会泄漏其他人的正文。
-5. 当前 `chunk_messages` 表没有 `body_start/body_end`、`chunk_start/chunk_end` 列；如需把精确偏移持久化，请由王俊康评估迁移，纯函数已经提供这四个值。
-6. 本模块不鉴权；调用前必须先校验 `scope == repo.scope(kb_id)`、来源属于该库，不能依赖本模块做权限判断。
+1. `services/inbox.py` 和 `services/persistent.py` 校验知识库、来源和批次，调用 `services/chat_batch.py`。解析后为每条原消息分配 ID，保留带时区时间调用 `plan_chat_chunks()`，持久化时再转为 UTC。
+2. 每个块只索引一次。持久化模式在一个事务中写入批次、原消息、块和映射。索引失败后重试读取已有块，保持 ID 与顺序。
+3. 共享块引用取对应消息正文。数据库通过未筛选映射中是否存在 `position=1` 判断共享块，即使筛选后只剩一条，也不会返回整块。单消息块直接返回块文本，兼容旧数据和长消息片段。
+4. 检索按 `(chunk_id, msg_id)` 评分和定位，回答中的 `ref` 仅代表本次引用顺序。删除批次清理对应块和映射。
 
 ### 4.2 当前服务层回归证据
-
-以下用例在同步最新 `main` 后已全部通过，证明**现有**“每条消息切 500 字、position=0”路径的重试、删除和 A9 行为没有因本轮解析器改动而回归：
 
 | 项目 | 用例 | 已验证行为 | 结果 |
 |---|---|---|---|
@@ -149,23 +147,15 @@ excerpts_for_sender(chunk, "张老师")
 | 文档模块接入验收 | `test_documents_chat.py::test_import_retry_delete_and_a9_evidence_expiry` | 解析后导入、首次索引失败不可见、重试复用同一组 chunk、删除后不可召回、旧证据返回 `EVIDENCE_EXPIRED` | 通过 |
 | 契约回归 | `test_api.py::test_contract` | 30 个操作与 OpenAPI 契约一致 | 通过 |
 
-### 4.3 尚未完成的接入点
+### 4.3 分组验收
 
-- `services/inbox.py` 与 `services/persistent.py` 目前仍是旧的逐条 500 字切分、`position=0`，尚未调用 `plan_chat_chunks()`。
-- 如果直接把多消息块写进现有表，服务层会用整个 `chunk.text` 作为每条引用的 `excerpt`，按发送人筛选时可能把同块其他发送人的正文带进引用。这是**不能直接上线**的阻塞点。
-- 推荐由王俊康评估二选一：
-  1. 给 `chunk_messages` 增加偏移/摘录字段，服务层按映射取 `excerpt`；
-  2. 或在服务层按块内消息顺序和原文长度重建每条摘录，不依赖新增列。
-- 在上述任一方案完成前，保持现有逐条切分路径是安全的回退方式；本模块的纯函数和测试已准备好，接入后可复用。
-- 跨用户、跨库、跨来源的拒绝逻辑只在纯函数层校验输入一致性；真正的归属鉴权仍必须在服务层完成，不能依赖本模块。
+- 课程群样例 5 条消息生成 2 个块，映射位置分别为 0、1、2 和 0、1。`test_chat_rag.py` 检查同块消息独立评分、筛选后重排输入与逐条引用。
+- `test_persistent.py::test_grouped_chat_mapping_after_restart` 检查乱序、同分钟、跨 30 分钟、多行正文、1001 字符长消息、时间及发送人筛选和删除。SQLite 与独立 MySQL 9.6 实例均通过。
+- 用稳定版创建 SQLite 临时库，升级后 7 条原引用及其 ID 保持一致，再向同一来源导入两条新消息，验证共享新块且摘录独立。
 
-## 5. 未完成与风险
+## 5. 兼容范围
 
-- 尚未把 `plan_chat_chunks()` 接入 `services/inbox.py` 或 `services/persistent.py`，避免与王俊康的改动冲突；当前线上路径仍是旧的“每条消息 500 字、position=0”实现。
-- A9 已在现有服务路径和 SQLite 重启场景通过；接入新分块后需要再跑一次同一组用例，重点检查多消息块的引用摘录不串人。
-- 普通 PDF 已完成真实正文与页码解析，空白/扫描/损坏/加密异常均有测试，详见 [documents-pdf.md](documents-pdf.md)。
-- 本记录只覆盖解析与分块纯函数及现有内存/API/SQLite 回归，不代表真实 MySQL、对象存储或真实模型/向量链路已通过。
-- `pypdf==6.1.1` 是新依赖，需王俊康统一锁定并更新部署说明。
+旧批次沿用原分块，无需迁移或重建索引。现有映射表保存顺序，未持久化字符偏移。若今后允许长消息片段与其他消息混块，需要同步更改摘录逻辑与存储结构。本轮未运行付费模型或真实向量库联调。
 
 ## 6. 复验命令
 

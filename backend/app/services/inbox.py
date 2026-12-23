@@ -6,7 +6,7 @@ from hashlib import sha256
 from app.contracts import ChatFilters, ChatMessage, ChatSource, Chunk, Scope
 from app.core.config import now, uid
 from app.db.memory import require
-from app.documents.parsers.chat import parse_chat
+from app.services.chat_batch import build_chat_batch
 
 
 class Inbox:
@@ -51,7 +51,6 @@ class Inbox:
             "DUPLICATE_DOCUMENT",
             "这个会话已导入相同内容",
         )
-        rows = parse_chat(text)
         doc_id = uid()
         scope = self.repo.scope(kb)
         doc = dict(
@@ -65,19 +64,16 @@ class Inbox:
             error_code=None,
             error_message=None,
         )
-        offset = 0
-        for row in rows:
-            msg = uid()
-            self.messages[msg] = dict(
-                scope, **row, msg_id=msg, source_id=source, doc_id=doc_id
-            )
-            self.links[msg] = [
-                dict(scope, doc_id=doc_id, msg_id=msg, position=0, chunk_id=uid())
-                for _ in range(0, len(row["body"]), 500)
-            ]
-            for link in self.links[msg]:
-                self.indices[link["chunk_id"]] = offset
-                offset += 1
+        messages, chunks, links = build_chat_batch(
+            dict(scope, doc_id=doc_id), source, group["name"], text
+        )
+        for row in messages:
+            self.messages[row["msg_id"]] = row
+            self.links[row["msg_id"]] = []
+        for chunk in chunks:
+            self.indices[chunk["chunk_id"]] = dict(chunk, source=group["name"])
+        for link in links:
+            self.links[link["msg_id"]].append(link)
         self.batches[doc_id] = (source, digest)
         # 保留 v1 文档状态及删除入口。禁止把聊天当作普通文档交给全库问答。
         self.repo.docs[doc_id] = dict(doc, status="pending" if pending else "ready")
@@ -113,40 +109,31 @@ class Inbox:
     def candidates(
         self, scope: Scope, filters: ChatFilters
     ) -> list[tuple[Chunk, ChatSource]]:
-        return self._pairs(scope, self.select(scope, filters))
+        return self._pairs(self.select(scope, filters))
 
     def batch_chunks(self, key):
         """Only the indexing path can see an unfinished batch."""
         doc_id = key["doc_id"]
         require(key == self.repo.key(doc_id) and doc_id in self.batches)
-        rows = [
-            dict(row, sent_at=row["sent_at"].isoformat())
-            for row in self.messages.values()
-            if row["doc_id"] == doc_id
+        return [
+            chunk.copy() for chunk in self.indices.values() if chunk["doc_id"] == doc_id
         ]
-        return [c for c, _ in self._pairs(self.repo.scope(key["kb_id"]), rows)]
 
-    def _pairs(self, scope, rows):
+    def _pairs(self, rows):
         result = []
         for row in rows:
             doc = row["doc_id"]
-            name = self.sources[row["source_id"]]["name"]
-            for index, link in enumerate(self.links[row["msg_id"]]):
-                text = row["body"][index * 500 : (index + 1) * 500]
-                chunk = dict(
-                    scope,
-                    doc_id=doc,
-                    chunk_id=link["chunk_id"],
-                    chunk_index=self.indices[link["chunk_id"]],
-                    text=text,
-                    source=name,
-                    page=None,
-                )
+            links = self.links[row["msg_id"]]
+            for link in links:
+                stored = self.indices[link["chunk_id"]]
+                # Only long messages span multiple chunks. Their parts are exclusive.
+                text = stored["text"] if len(links) > 1 else row["body"]
+                chunk = dict(stored, text=text)
                 cite = dict(
                     type="chat",
                     ref=len(result) + 1,
                     source_id=row["source_id"],
-                    source=name,
+                    source=stored["source"],
                     msg_id=row["msg_id"],
                     doc_id=doc,
                     chunk_id=link["chunk_id"],
@@ -184,7 +171,7 @@ class Inbox:
             if row["doc_id"] == doc_id:
                 self.deleted[msg] = row["kb_id"]
                 for link in self.links.pop(msg):
-                    del self.indices[link["chunk_id"]]
+                    self.indices.pop(link["chunk_id"], None)
         self.messages = {
             k: v for k, v in self.messages.items() if v["doc_id"] != doc_id
         }
