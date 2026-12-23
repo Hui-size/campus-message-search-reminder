@@ -315,6 +315,29 @@ def test_vague_update_without_subject_uses_only_task():
     assert "失效" in out[0]["reason"]
 
 
+def test_cross_batch_sorts_by_sent_at_before_seq():
+    rows = [
+        row(
+            1,
+            "msg-later",
+            "张老师",
+            "2026-12-22T09:00:00+08:00",
+            "蓝组报告改到 12 月 28 日 18:00 截止。",
+        ),
+        row(
+            1,
+            "msg-earlier",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在本周五 17:00 前提交项目报告。",
+        ),
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["due_at"] == "2026-12-28T18:00:00+08:00"
+    assert out[0]["evidence_ids"] == ["msg-earlier", "msg-later"]
+
+
 def test_cancelled_task_is_not_suggested():
     rows = COURSE_GROUP_ROWS + [
         row(

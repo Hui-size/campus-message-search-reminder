@@ -315,9 +315,22 @@ def _reason(task):
     return "；".join(parts)
 
 
+def _order_key(item):
+    try:
+        moment = _parse_sent(item["sent_at"])
+    except (KeyError, TypeError, ValueError):
+        moment = datetime.max.replace(tzinfo=TZ)
+    return (
+        moment,
+        item.get("seq", 0),
+        item.get("doc_id", ""),
+        item.get("msg_id", ""),
+    )
+
+
 def suggest(rows):
     """rows 是已经授权的 ChatMessage 列表，只返回建议，不写库。"""
-    ordered = sorted(rows, key=lambda item: item.get("seq", 0))
+    ordered = sorted(rows, key=_order_key)
     tasks = []
     by_key = {}
 

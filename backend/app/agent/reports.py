@@ -1,12 +1,15 @@
 """Markdown 报告。聊天周报分列已确认与待核实事项，并保留原消息引用。"""
 
+from .timefmt import format_beijing
+
 _STATUS = {"pending": "待处理", "completed": "已完成", "cancelled": "已取消"}
 
 
 def _source_label(item):
     if item["type"] == "chat":
         return (
-            f"{item['source']} / {item['sender']} / {item['sent_at']} / "
+            f"{item['source']} / {item['sender']} / "
+            f"{format_beijing(item['sent_at'])} / "
             f"消息 {item['msg_id']}：{item['excerpt']}"
         )
     if item["type"] == "web":
@@ -29,7 +32,7 @@ def _refs(ids, refs):
 
 
 def _due(value):
-    return value or "待确认"
+    return format_beijing(value) if value else "待确认"
 
 
 def _render_chat(topic, sources, rows, confirmed, pending):
@@ -41,8 +44,8 @@ def _render_chat(topic, sources, rows, confirmed, pending):
     lines = [f"# {topic}", ""]
     if rows:
         lines.append(
-            f"消息范围：{rows[0]['sent_at'][:16].replace('T', ' ')} 至 "
-            f"{rows[-1]['sent_at'][:16].replace('T', ' ')}，共 {len(rows)} 条消息。"
+            f"消息范围：{format_beijing(rows[0]['sent_at'])} 至 "
+            f"{format_beijing(rows[-1]['sent_at'])}，共 {len(rows)} 条消息。"
         )
         lines.append("")
 

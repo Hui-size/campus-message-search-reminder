@@ -4,6 +4,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.agent import workflow
+from app.agent.timefmt import format_beijing
 from app.main import app
 
 TEXT = (
@@ -19,6 +20,8 @@ CHAT = (
     "2026-12-21 09:00 | 小林 | 早上好！\n"
     "2026-12-21 09:01 | 小许 | 早，今天阳光真好。"
 )
+OLD_TASK = "2026-12-21 10:00 | 张老师 | 蓝组请在本周五 17:00 前提交项目报告。"
+NEW_RESCHEDULE = "2026-12-22 09:00 | 张老师 | 蓝组报告改到 12 月 28 日 18:00 截止。"
 
 
 def client_and_kb():
@@ -29,6 +32,19 @@ def client_and_kb():
     client.headers["Authorization"] = "Bearer " + token
     kb = client.post("kbs", json={"name": "周报库"}).json()["data"]["kb_id"]
     return client, kb
+
+
+def import_more(client, kb, source, text):
+    response = client.post(
+        "chat-imports",
+        data={"kb_id": kb, "source_id": source, "text": text},
+    )
+    assert response.status_code == 202, response.text
+    doc = response.json()["data"]
+    assert client.get("documents/" + doc["doc_id"]).json()["data"]["status"] == "ready"
+    return client.get(
+        "chat-messages", params={"kb_id": kb, "source_id": source}
+    ).json()["data"]
 
 
 def import_chat(client, kb, text, name="课程群"):
@@ -99,8 +115,9 @@ def test_weekly_report_separates_confirmed_and_pending_and_downloads():
             "assignee": first["assignee"],
             "location": first["location"],
             "evidence_ids": first["evidence_ids"],
-            "due_at": "2099-12-28T18:00:00+08:00",
-            "remind_at": "2099-12-28T17:00:00+08:00",
+            "due_at": first["due_at"],
+            "remind_at": "2026-12-25T16:00:00+08:00",
+            "confirm_past": True,
         },
     )
     assert reminder.status_code == 201, reminder.text
@@ -161,6 +178,79 @@ def test_invalid_date_in_task_does_not_return_500():
     assert suggestion["due_at"] is None
     assert suggestion["needs_review"] is True
     assert "核对" in suggestion["reason"]
+
+
+def test_beijing_display_converts_utc():
+    assert format_beijing("2026-12-21T02:00:00Z") == "2026-12-21 10:00"
+
+
+def test_cross_batch_reschedule_and_confirmed_update():
+    client, kb = client_and_kb()
+    source, rows = import_chat(client, kb, OLD_TASK)
+    first = client.post(
+        "task-suggestions",
+        json={"kb_id": kb, "source_id": source, "msg_ids": [rows[0]["msg_id"]]},
+    ).json()["data"][0]
+    assert first["due_at"] == "2026-12-25T17:00:00+08:00"
+    reminder = client.post(
+        "reminders",
+        json={
+            "kb_id": kb,
+            "request_id": str(uuid4()),
+            "title": "蓝组报告",
+            "assignee": first["assignee"],
+            "location": first["location"],
+            "evidence_ids": first["evidence_ids"],
+            "due_at": "2026-12-25T17:00:00+08:00",
+            "remind_at": "2026-12-25T16:00:00+08:00",
+            "confirm_past": True,
+        },
+    )
+    assert reminder.status_code == 201, reminder.text
+    reminder_id = reminder.json()["data"]["reminder_id"]
+
+    rows = import_more(client, kb, source, NEW_RESCHEDULE)
+    new = client.post(
+        "task-suggestions",
+        json={
+            "kb_id": kb,
+            "source_id": source,
+            "msg_ids": [item["msg_id"] for item in rows],
+        },
+    ).json()["data"][0]
+    assert new["due_at"] == "2026-12-28T18:00:00+08:00"
+
+    report = client.post(
+        "reports",
+        json={"kb_id": kb, "source_id": source, "mode": "local", "topic": "周报"},
+    ).json()["data"]
+    markdown = report["markdown"]
+    confirmed = markdown.split("## 待核实事项", 1)[0]
+    pending = markdown.split("## 待核实事项", 1)[1].split("## 参考来源", 1)[0]
+    assert "蓝组报告" in confirmed
+    assert "2026-12-25 17:00" in confirmed
+    assert "2026-12-28 18:00" in pending
+
+    updated = client.patch(
+        "reminders/" + reminder_id,
+        json={
+            "version": 1,
+            "due_at": "2026-12-28T18:00:00+08:00",
+            "remind_at": "2026-12-28T17:00:00+08:00",
+            "confirm_past": True,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    report2 = client.post(
+        "reports",
+        json={"kb_id": kb, "source_id": source, "mode": "local", "topic": "周报"},
+    ).json()["data"]
+    markdown2 = report2["markdown"]
+    confirmed2 = markdown2.split("## 待核实事项", 1)[0]
+    pending2 = markdown2.split("## 待核实事项", 1)[1].split("## 参考来源", 1)[0]
+    assert "蓝组报告" in confirmed2
+    assert "2026-12-28 18:00" in confirmed2
+    assert "提交项目报告" not in pending2
 
 
 def test_model_timeout_is_explicit_error_and_creates_no_tasks(monkeypatch):

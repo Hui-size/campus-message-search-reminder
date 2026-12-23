@@ -17,6 +17,7 @@ from app.rag.qa import local_evidence
 
 from . import analysis, reports
 from .suggestions import suggest
+from .timefmt import parse_time
 from .tools.search import search
 
 
@@ -83,6 +84,12 @@ class AgentService:
             result.append(normalized)
         return sorted(result, key=lambda item: (item.get("due_at") or "", item.get("title") or ""))
 
+    @staticmethod
+    def _same_moment(first, second):
+        left = parse_time(first)
+        right = parse_time(second)
+        return left is not None and right is not None and left == right
+
     def _pending(self, rows: list[ChatMessage], confirmed: list[dict]) -> list[dict]:
         result = []
         for suggestion in self.suggest_tasks(rows):
@@ -90,16 +97,37 @@ class AgentService:
             title = suggestion.get("title", "")
             matched = False
             for reminder in confirmed:
-                if not ids.intersection(reminder.get("evidence_ids", [])):
+                reminder_ids = set(reminder.get("evidence_ids", []))
+                if not ids.intersection(reminder_ids):
                     continue
                 other_title = reminder.get("title", "")
+                title_matches = title == other_title or (
+                    title and other_title and (title in other_title or other_title in title)
+                )
                 if (
-                    title == other_title
-                    or (title and other_title and (title in other_title or other_title in title))
-                    or (suggestion.get("due_at") and suggestion.get("due_at") == reminder.get("due_at"))
+                    suggestion.get("assignee")
+                    and reminder.get("assignee")
+                    and suggestion["assignee"] != reminder["assignee"]
                 ):
-                    matched = True
-                    break
+                    continue
+                if (
+                    suggestion.get("location")
+                    and reminder.get("location")
+                    and suggestion["location"] != reminder["location"]
+                ):
+                    continue
+                if suggestion.get("due_at") is not None:
+                    # 截止时间变化（例如 12/25 -> 12/28）必须保留为待核实，
+                    # 只有用户更新后的待办与新建议截止时间一致才算已确认。
+                    # 标题可能被用户修改，截止时间一致时不再强制标题相同。
+                    if not self._same_moment(suggestion["due_at"], reminder.get("due_at")):
+                        continue
+                else:
+                    # 没有明确截止时间时，至少不能包含确认时尚未出现的新证据。
+                    if not title_matches or not ids.issubset(reminder_ids):
+                        continue
+                matched = True
+                break
             if not matched:
                 result.append(suggestion)
         return result

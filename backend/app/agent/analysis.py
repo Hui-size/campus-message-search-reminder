@@ -3,12 +3,11 @@
 import re
 
 from .suggestions import suggest
+from .timefmt import format_beijing
 
 
 def _moment(value):
-    if not value:
-        return ""
-    return value[:16].replace("T", " ")
+    return format_beijing(value)
 
 
 _NOTICE_RE = re.compile(
@@ -65,7 +64,7 @@ def summarize_chat(rows):
             parts.append(
                 f"{item['title']}（负责人：{item['assignee'] or '未明确'}；"
                 f"地点：{item['location'] or '未明确'}；"
-                f"截止：{item['due_at'] or '待确认'}）"
+                f"截止：{format_beijing(item['due_at']) if item['due_at'] else '待确认'}）"
             )
     else:
         parts.append("未识别到明确待办")
