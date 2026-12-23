@@ -1,3 +1,5 @@
+import pytest
+
 from app.agent.suggestions import suggest
 
 
@@ -38,3 +40,289 @@ def test_course_group_reschedule():
     assert "12 月 25 日" in s["reason"]
     assert "12 月 28 日" in s["reason"]
     assert "核对" in s["reason"] or "确认" in s["reason"]
+
+
+def test_next_week_friday_is_not_this_week():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在下周五 17:00 前提交项目报告。",
+        )
+    ]
+    out = suggest(rows)
+    assert out[0]["due_at"] == "2027-01-01T17:00:00+08:00"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "蓝组请在 2 月 30 日 18:00 前提交项目报告。",
+        "蓝组请在 12 月 28 日 25:00 前提交项目报告。",
+        "蓝组请在 25:00 前提交项目报告。",
+    ],
+)
+def test_invalid_dates_and_times_are_left_empty(body):
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            body,
+        )
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["due_at"] is None
+    assert out[0]["needs_review"] is True
+    assert "核对" in out[0]["reason"]
+
+
+def test_project_and_experiment_reports_are_separate():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在 12 月 25 日 17:00 前提交项目报告。",
+        ),
+        row(
+            2,
+            "msg-2",
+            "张老师",
+            "2026-12-21T10:01:00+08:00",
+            "蓝组请在 12 月 26 日 12:00 前提交实验报告。",
+        ),
+    ]
+    out = suggest(rows)
+    by_title = {item["title"]: item for item in out}
+    assert set(by_title) == {"提交项目报告", "提交实验报告"}
+    assert by_title["提交项目报告"]["evidence_ids"] == ["msg-1"]
+    assert by_title["提交实验报告"]["evidence_ids"] == ["msg-2"]
+
+
+def test_vague_update_clears_old_deadline():
+    rows = COURSE_GROUP_ROWS + [
+        row(
+            6,
+            "msg-6",
+            "张老师",
+            "2026-12-23T10:00:00+08:00",
+            "蓝组报告延期，时间待定，另行通知。",
+        )
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["due_at"] is None
+    assert out[0]["needs_review"] is True
+    assert "msg-6" in out[0]["evidence_ids"]
+    assert "失效" in out[0]["reason"]
+
+
+def test_multitask_channel_and_evidence_do_not_cross():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在 12 月 25 日 17:00 前提交项目报告。",
+        ),
+        row(
+            2,
+            "msg-2",
+            "李老师",
+            "2026-12-21T10:10:00+08:00",
+            "红组请在 12 月 26 日 12:00 前报名答辩。",
+        ),
+        row(
+            3,
+            "msg-3",
+            "张老师",
+            "2026-12-21T10:20:00+08:00",
+            "项目报告交到学习通。",
+        ),
+    ]
+    out = {item["assignee"]: item for item in suggest(rows)}
+    assert out["蓝组"]["location"] == "学习通"
+    assert out["蓝组"]["evidence_ids"] == ["msg-1", "msg-3"]
+    assert out["红组"]["location"] == ""
+    assert out["红组"]["evidence_ids"] == ["msg-2"]
+
+
+def test_location_follow_up_uses_sender_when_no_topic():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在 12 月 25 日 17:00 前提交项目报告。",
+        ),
+        row(
+            2,
+            "msg-2",
+            "李老师",
+            "2026-12-21T10:10:00+08:00",
+            "红组请在 12 月 26 日 12:00 前报名答辩。",
+        ),
+        row(
+            3,
+            "msg-3",
+            "张老师",
+            "2026-12-21T10:20:00+08:00",
+            "交到学习通。",
+        ),
+    ]
+    out = {item["assignee"]: item for item in suggest(rows)}
+    assert out["蓝组"]["location"] == "学习通"
+    assert out["蓝组"]["evidence_ids"] == ["msg-1", "msg-3"]
+    assert out["红组"]["evidence_ids"] == ["msg-2"]
+
+
+def test_assignee_only_channel_notice_matches_that_task():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在 12 月 25 日 17:00 前提交项目报告。",
+        ),
+        row(
+            2,
+            "msg-2",
+            "李老师",
+            "2026-12-21T10:10:00+08:00",
+            "红组请在 12 月 26 日 12:00 前报名答辩。",
+        ),
+        row(
+            3,
+            "msg-3",
+            "张老师",
+            "2026-12-21T10:20:00+08:00",
+            "蓝组交到学习通。",
+        ),
+    ]
+    out = {item["assignee"]: item for item in suggest(rows)}
+    assert out["蓝组"]["location"] == "学习通"
+    assert out["蓝组"]["evidence_ids"] == ["msg-1", "msg-3"]
+    assert out["红组"]["evidence_ids"] == ["msg-2"]
+
+
+def test_task_without_assignee_or_deadline_needs_review():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "请提交项目报告到学习通。",
+        )
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["assignee"] == ""
+    assert out[0]["location"] == "学习通"
+    assert out[0]["due_at"] is None
+    assert out[0]["needs_review"] is True
+    assert out[0]["evidence_ids"] == ["msg-1"]
+
+
+def test_ambiguous_time_is_left_empty():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-22T09:00:00+08:00",
+            "蓝组报告延期到下周再提交，具体时间待定。",
+        )
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["due_at"] is None
+    assert out[0]["needs_review"] is True
+    assert "具体" in out[0]["reason"] or "待" in out[0]["reason"]
+
+
+def test_chitchat_returns_empty():
+    rows = [
+        row(1, "msg-1", "小林", "2026-12-21T09:00:00+08:00", "早上好！"),
+        row(2, "msg-2", "小许", "2026-12-21T09:01:00+08:00", "早，今天阳光真好。"),
+    ]
+    assert suggest(rows) == []
+
+
+def test_two_tasks_have_independent_evidence():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在 12 月 25 日 17:00 前提交项目报告到学习通。",
+        ),
+        row(
+            2,
+            "msg-2",
+            "李老师",
+            "2026-12-21T10:10:00+08:00",
+            "红组请在 12 月 26 日 12:00 前报名答辩。",
+        ),
+    ]
+    out = {item["assignee"]: item for item in suggest(rows)}
+    assert out["蓝组"]["evidence_ids"] == ["msg-1"]
+    assert out["红组"]["evidence_ids"] == ["msg-2"]
+    assert out["蓝组"]["location"] == "学习通"
+    assert out["红组"]["location"] == ""
+
+
+def test_repeated_reschedule_keeps_change_chain():
+    rows = COURSE_GROUP_ROWS + [
+        row(
+            6,
+            "msg-6",
+            "张老师",
+            "2026-12-23T10:00:00+08:00",
+            "蓝组报告再次改至 12 月 29 日 16:00 截止。",
+        )
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["due_at"] == "2026-12-29T16:00:00+08:00"
+    assert out[0]["evidence_ids"] == ["msg-1", "msg-3", "msg-4", "msg-6"]
+
+
+def test_vague_update_without_subject_uses_only_task():
+    rows = COURSE_GROUP_ROWS + [
+        row(
+            6,
+            "msg-6",
+            "张老师",
+            "2026-12-23T10:00:00+08:00",
+            "延期，时间待定，另行通知。",
+        )
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["due_at"] is None
+    assert "msg-6" in out[0]["evidence_ids"]
+    assert "失效" in out[0]["reason"]
+
+
+def test_cancelled_task_is_not_suggested():
+    rows = COURSE_GROUP_ROWS + [
+        row(
+            6,
+            "msg-6",
+            "张老师",
+            "2026-12-23T10:00:00+08:00",
+            "蓝组报告取消，不用交了。",
+        )
+    ]
+    assert suggest(rows) == []

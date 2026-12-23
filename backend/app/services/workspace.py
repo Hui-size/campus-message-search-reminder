@@ -15,9 +15,11 @@ class Workspace:
         self.rag = rag_factory(self.repo, self.inbox)
         self.turn_filters = {}
         self.documents = DocumentService(self.repo, self.rag)
-        self.agent = AgentService(self.rag, self.documents, self.inbox)
-        self.busy = set()
         self.reminders = Reminders(self.inbox)
+        self.agent = AgentService(
+            self.rag, self.documents, self.inbox, reminders=self.reminders
+        )
+        self.busy = set()
 
     def import_chat(self, kb, source, text):
         doc = self.inbox.import_text(kb, source, text, pending=True)
