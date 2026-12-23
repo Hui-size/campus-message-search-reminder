@@ -3,7 +3,7 @@
 - 负责人：樊丰源
 - 分支：`feature/agent`
 - 日期：2026-12-23
-- 基线：同步最新 `main` 后在其上继续（保留原 `7bb6574` 提交）
+- 基线：最新 `main` `c68726b`（已同步，保留原 `7bb6574` 提交）
 - 验证模式：`APP_MODE=mock`，确定性规则抽取；未调用真实模型，未写入 API 密钥
 
 ## 1. 本轮修复
@@ -71,7 +71,7 @@ backend/.venv/Scripts/python -B -m pytest backend/tests/test_agent_chat.py backe
 backend/.venv/Scripts/python -B -m pytest backend/tests -q -p no:cacheprovider
 ```
 
-开发副本在同步 `main` 前运行全量测试为 **57 passed**（原 30 项非持久化 + 本轮 21 项，另含 `test_persistent.py` 的 6 项）。同步 `main` 后请补记最新全量数量。
+同步最新 `main`（`c68726b`）后运行全量测试为 **134 passed**（原 113 项 + 本轮 21 项），另有 1 条 `httpx` 弃用警告。
 
 ## 6. 接口与兼容性说明
 
