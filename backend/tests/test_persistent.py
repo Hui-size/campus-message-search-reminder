@@ -197,7 +197,11 @@ def test_full_contract_restart_and_cleanup(tmp_path):
             "task-suggestions",
             json=dict(kb_id=kb_id, source_id=chat_scope["source_id"], msg_ids=[row["msg_id"] for row in rows]),
         )
-        assert suggestions[0]["evidence_ids"] == [row["msg_id"] for row in rows]
+        assert suggestions[0]["evidence_ids"] == [
+            rows[0]["msg_id"],
+            rows[2]["msg_id"],
+            rows[3]["msg_id"],
+        ]
 
         expires = "2099-12-28T18:00:00+08:00"
         remind = "2099-12-28T17:00:00+08:00"
@@ -497,3 +501,86 @@ def test_username_case_and_reminder_time_canonicalization(tmp_path):
             remind_at="2099-12-28T09:00:00.987999Z",
         )
         assert api.call("POST", "reminders", json=replay) == original
+
+
+def test_agent_cross_batch_reschedule_and_beijing_display(tmp_path):
+    old_text = "2026-12-21 10:00 | 张老师 | 蓝组请在本周五 17:00 前提交项目报告。"
+    new_text = "2026-12-22 09:00 | 张老师 | 蓝组报告改到 12 月 28 日 18:00 截止。"
+    with TestClient(create_app(settings=settings(tmp_path))) as raw:
+        api = Api(raw)
+        _, _token = account(api)
+        kb = api.call("POST", "kbs", 201, json={"name": "跨批次时区"})["kb_id"]
+        chat_scope = scope(api, kb)
+        source = chat_scope["source_id"]
+        api.call("POST", "chat-imports", 202, data=dict(kb_id=kb, source_id=source, text=old_text))
+        rows = api.call("GET", "chat-messages", params=dict(kb_id=kb, source_id=source))
+        first = api.call(
+            "POST",
+            "task-suggestions",
+            json=dict(kb_id=kb, source_id=source, msg_ids=[row["msg_id"] for row in rows]),
+        )[0]
+        assert first["due_at"] == "2026-12-25T17:00:00+08:00"
+        reminder = api.call(
+            "POST",
+            "reminders",
+            201,
+            json=dict(
+                kb_id=kb,
+                request_id=str(uuid4()),
+                title=first["title"],
+                assignee=first["assignee"],
+                location=first["location"],
+                evidence_ids=first["evidence_ids"],
+                due_at="2026-12-25T17:00:00+08:00",
+                remind_at="2026-12-25T16:00:00+08:00",
+                confirm_past=True,
+            ),
+        )
+        api.call("POST", "chat-imports", 202, data=dict(kb_id=kb, source_id=source, text=new_text))
+        rows = api.call("GET", "chat-messages", params=dict(kb_id=kb, source_id=source))
+        latest = api.call(
+            "POST",
+            "task-suggestions",
+            json=dict(kb_id=kb, source_id=source, msg_ids=[row["msg_id"] for row in rows]),
+        )[0]
+        assert latest["due_at"] == "2026-12-28T18:00:00+08:00"
+        summary = api.call("POST", "analyze", json=dict(kb_id=kb, source_id=source))
+        assert "2026-12-21 10:00" in summary["summary"]
+        assert "2026-12-22 09:00" in summary["summary"]
+        assert "2026-12-21 02:00" not in summary["summary"]
+
+        report = api.call(
+            "POST",
+            "reports",
+            201,
+            json=dict(kb_id=kb, source_id=source, mode="local", topic="周报"),
+        )
+        markdown = report["markdown"]
+        confirmed = markdown.split("## 待核实事项", 1)[0]
+        pending = markdown.split("## 待核实事项", 1)[1].split("## 参考来源", 1)[0]
+        assert "2026-12-25 17:00" in confirmed
+        assert "2026-12-28 18:00" in pending
+        assert "2026-12-21 10:00" in markdown
+        assert "2026-12-21 02:00" not in markdown
+
+        api.call(
+            "PATCH",
+            "reminders/" + reminder["reminder_id"],
+            json=dict(
+                version=1,
+                due_at="2026-12-28T18:00:00+08:00",
+                remind_at="2026-12-28T17:00:00+08:00",
+                confirm_past=True,
+            ),
+        )
+        report2 = api.call(
+            "POST",
+            "reports",
+            201,
+            json=dict(kb_id=kb, source_id=source, mode="local", topic="周报"),
+        )
+        markdown2 = report2["markdown"]
+        confirmed2 = markdown2.split("## 待核实事项", 1)[0]
+        pending2 = markdown2.split("## 待核实事项", 1)[1].split("## 参考来源", 1)[0]
+        assert "2026-12-28 18:00" in confirmed2
+        assert "提交项目报告" not in pending2
