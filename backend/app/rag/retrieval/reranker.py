@@ -7,7 +7,7 @@ class CpuReranker:
         self.model = None
         self.lock = Lock()
 
-    def score(self, query, texts):
+    def load(self):
         with self.lock:
             if self.model is None:
                 from sentence_transformers import CrossEncoder
@@ -17,6 +17,10 @@ class CpuReranker:
                     device="cpu",
                     local_files_only=True,
                 )
+
+    def score(self, query, texts):
+        self.load()
+        with self.lock:
             return self.model.predict(
                 [(query, t) for t in texts], batch_size=2, show_progress_bar=False
             ).tolist()

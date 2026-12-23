@@ -1,10 +1,12 @@
 import axios from "axios";
+import { ref } from "vue";
 import { ElMessage } from "element-plus";
 import { useSession } from "../stores/session";
 import { readStream } from "./sse";
 import type { components } from "./schema";
 export type Model = components["schemas"];
 const http = axios.create({ baseURL: "/api" });
+export const cloudRag = ref(false);
 const headers = () => ({ Authorization: "Bearer " + useSession().token });
 
 export class ApiError extends Error {
@@ -46,7 +48,11 @@ http.interceptors.request.use((c) => {
   return c;
 });
 http.interceptors.response.use(
-  (r) => r,
+  (r) => {
+    if (r.config.url === "/kbs" && r.config.method === "get")
+      cloudRag.value = r.headers["x-rag-mode"] === "real";
+    return r;
+  },
   (e) => {
     if (axios.isCancel(e) || e.code === "ERR_CANCELED")
       return Promise.reject(new DOMException("请求已取消", "AbortError"));

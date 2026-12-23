@@ -11,22 +11,34 @@ from app.contracts import ContractError
 
 
 class Paratera:
-    def __init__(self):
+    def __init__(self, *, http_clients=None):
+        from dotenv import dotenv_values
         from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
+        path = os.getenv("RAG_ENV")
+        private = dotenv_values(path, interpolate=False) if path else {}
+
+        def required(name):
+            value = (os.getenv(name) or private.get(name) or "").strip()
+            if not value:
+                raise ContractError("MODEL_UNAVAILABLE", f"缺少模型配置 {name}")
+            return value
+
         common = {
-            "api_key": os.environ["PARATERA_API_KEY"],
-            "base_url": os.environ["PARATERA_BASE_URL"],
+            "api_key": required("PARATERA_API_KEY"),
+            "base_url": required("PARATERA_BASE_URL"),
             "max_retries": 0,
         }
+        if http_clients:
+            common.update(http_client=http_clients[0], http_async_client=http_clients[1])
         self.encoder = OpenAIEmbeddings(
-            model=os.environ["EMBEDDING_MODEL"],
+            model=required("EMBEDDING_MODEL"),
             check_embedding_ctx_length=False,
             chunk_size=8,
             request_timeout=25,
             **common,
         )
-        model = os.environ["DEEPSEEK_MODEL"]
+        model = required("DEEPSEEK_MODEL")
         self.chat = ChatOpenAI(model=model, timeout=45, max_tokens=512, **common)
         # This endpoint can exhaust the short answer budget before emitting text.
         if model.casefold() == "deepseek-v4.1-flash":

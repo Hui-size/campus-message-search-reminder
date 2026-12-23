@@ -81,6 +81,12 @@ class MilvusIndex:
 
     def delete(self, key):
         condition = owner(key) + " and doc_id == " + literal(key["doc_id"])
+        self._delete(condition)
+
+    def delete_kb(self, scope):
+        self._delete(owner(scope))
+
+    def _delete(self, condition):
         if not self.client.has_collection(self.name, timeout=10):
             return
         self.ensure()

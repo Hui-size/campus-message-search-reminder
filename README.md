@@ -12,7 +12,9 @@
 
 **联调边界**　当前按关键词摘录建议，时间手填。页面打开时每分钟检查当前库，恢复焦点时补查。关闭页面不推送。`mock` 模式重启清空数据；`feature/backend` 新增 `mysql` 持久模式及用于自动验收的 `sqlite` 文件模式，账号、库、原消息、分块与映射、已确认待办、AI 对话筛选范围、报告和普通附件均经过 SQL 事务保存，重启后仍可读取。默认检索仍是不联网的确定性本地实现；不要用真实隐私数据测试。
 
-**五人联调基线 v2.0.0**　[分工与接口](docs/02-数据库与接口协作规范.md) · [OpenAPI](docs/contracts/openapi.json) · [字段示例](docs/contracts/examples.json) · [模块签名](docs/contracts/modules.pyi) · [数据库迁移](backend/migrations/README.md) · [MySQL 持久部署](docs/deployment-mysql.md)。启动后在 Swagger 看 30 个操作。浏览器消息中心支持导入与待办，带会话筛选的 SSE、摘要和报告可通过接口测试。问答页已支持按群、发送人和时间检索并点击来源。真实检索需单独装配，见 [聊天 RAG 验证与接入](docs/qa/rag-chat.md)。后端交付支持可注入检索工厂；真实云模型与向量库未在本机无密钥环境调用，模型待办提取的规则占位也仍由 Agent 分支继续完善。
+**五人联调基线 v2.0.0**　[分工与接口](docs/02-数据库与接口协作规范.md) · [OpenAPI](docs/contracts/openapi.json) · [字段示例](docs/contracts/examples.json) · [模块签名](docs/contracts/modules.pyi) · [数据库迁移](backend/migrations/README.md) · [MySQL 持久部署](docs/deployment-mysql.md)。启动后在 Swagger 看 30 个操作。浏览器消息中心支持导入与待办，带会话筛选的 SSE、摘要和报告可通过接口测试。问答页已支持按群、发送人和时间检索并点击来源。
+
+**真实问答**　SQLite 和 MySQL 均可通过 `RAG_MODE=real` 接入 Milvus、BM25、BGE、并行云 Embedding 和 DeepSeek。默认离线，启用真实模式会将导入正文及问答相关内容发送到云服务并可能产生费用。准备好本地权重和私有配置后，按[真实检索启动与验收](docs/real-rag.md)操作。历史检索实验见[聊天 RAG 验证](docs/qa/rag-chat.md)。
 
 先读 [总体架构](docs/01-项目总体架构与目录规范.md)、[新增接口设计与原版契约](docs/02-数据库与接口协作规范.md) 和 [公共开发规范](docs/03-公共开发规范.md)。历史验证见 [RAG 记录](docs/qa/rag.md)。
 

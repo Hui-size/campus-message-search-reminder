@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useSession } from "../stores/session";
-import { api, ask, download, notify, type Model } from "../api";
+import { api, ask, cloudRag, download, notify, type Model } from "../api";
 import { isAbortError, waitForDocument } from "../api/polling";
 import {
   displayTime,
@@ -527,6 +527,9 @@ onBeforeUnmount(() => {
           >{{ name }}</el-radio-button
         >
       </el-radio-group>
+      <p v-if="cloudRag" class="panel notice" role="status">
+        云端问答已开启。导入时会发送正文生成向量，问答时会发送问题、相关摘录和近期对话。请仅使用已获授权的脱敏资料。
+      </p>
       <Inbox
         :key="session.kb"
         :kb="session.kb"
@@ -666,7 +669,7 @@ onBeforeUnmount(() => {
             >提问</el-button
           >
         </div>
-        <el-checkbox v-if="!group" v-model="hybrid"
+        <el-checkbox v-if="!group && !cloudRag" v-model="hybrid"
           >联合网络检索（示例来源）</el-checkbox
         >
         <div v-if="streamNotice" class="panel notice" role="status">
@@ -726,7 +729,7 @@ onBeforeUnmount(() => {
             </p>
           </template>
           <p v-else>
-            普通附件继续按原方式生成；选择聊天会话后仅使用本地检索。
+            选择聊天会话后，报告仅依据该会话内的消息生成。
           </p>
         </fieldset>
         <div v-if="reportSource" class="row report-actions">
@@ -757,7 +760,7 @@ onBeforeUnmount(() => {
             >生成报告</el-button
           >
         </div>
-        <el-checkbox v-if="!reportSource" v-model="hybrid"
+        <el-checkbox v-if="!reportSource && !cloudRag" v-model="hybrid"
           >联合网络检索（示例来源）</el-checkbox
         >
         <article v-for="r in reports" :key="r.report_id">

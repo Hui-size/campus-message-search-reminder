@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime
 
 from app.contracts import (
@@ -160,7 +161,7 @@ class AgentService:
         )
 
     async def collect(self, scope: Scope, query: str, web_query: str) -> Evidence:
-        evidence = local_evidence(self.rag.retrieve(scope, query))
+        evidence = local_evidence(await asyncio.to_thread(self.rag.retrieve, scope, query))
         evidence["sources"].append(search(web_query, len(evidence["sources"]) + 1))
         return evidence
 
@@ -203,7 +204,7 @@ class AgentService:
         evidence = (
             await self.collect(scope, topic, topic)
             if mode == "hybrid"
-            else local_evidence(self.rag.retrieve(scope, topic))
+            else local_evidence(await asyncio.to_thread(self.rag.retrieve, scope, topic))
         )
         if not evidence["sources"]:
             raise ContractError("NO_EVIDENCE", "没有可用资料")

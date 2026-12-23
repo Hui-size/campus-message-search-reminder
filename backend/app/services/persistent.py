@@ -264,6 +264,8 @@ class PersistentWorkspace:
             owned = dict(
                 user_id=self.user["user_id"], kb_id=kb_id
             )
+            if self.db.settings.rag_mode == "real":
+                self.rag.delete_kb(owned)
             keys = connection.execute(
                 select(documents.c.storage_key).where(
                     documents.c.user_id == owned["user_id"],
@@ -478,6 +480,15 @@ class PersistentWorkspace:
         try:
             with self.db.read() as connection:
                 row = self._document(connection, doc_id)
+                existing = connection.execute(
+                    select(chunks.c.chunk_id).where(
+                        chunks.c.doc_id == doc_id, chunks.c.user_id == row["user_id"]
+                    ).limit(1)
+                ).first()
+            # A retry after a partial vector write must reuse the original IDs.
+            if existing:
+                self._index_saved(doc_id)
+                return
             data = self._attachment_path(row["storage_key"]).read_bytes()
             key = self._key_from_row(row)
             found = split(key, row["filename"], parse(row["filename"], data))
@@ -647,10 +658,13 @@ class PersistentWorkspace:
         return pending
 
     def _index_chat(self, doc_id: str) -> None:
+        self._index_saved(doc_id, chat=True)
+
+    def _index_saved(self, doc_id: str, *, chat=False) -> None:
         try:
             with self.db.write() as connection:
                 row = self._document(connection, doc_id)
-                require(row["source_id"] is not None, "DOCUMENT_FAILED", "不是聊天批次")
+                require((row["source_id"] is not None) == chat, "DOCUMENT_FAILED", "批次类型不匹配")
                 connection.execute(
                     update(documents)
                     .where(documents.c.doc_id == doc_id)
@@ -667,9 +681,14 @@ class PersistentWorkspace:
             self._set_failed(doc_id, exc)
 
     def retry_plan(self, doc_id: str) -> tuple[dict, bool]:
-        with self.db.read() as connection:
+        with self.db.write() as connection:
             row = self._document(connection, doc_id)
-        require(row["status"] == "failed", "DOC_NOT_READY", "仅可重试失败文档")
+            result = connection.execute(
+                update(documents)
+                .where(documents.c.doc_id == doc_id, documents.c.status == "failed")
+                .values(status="pending", error_code=None, error_message=None, updated_at=_utc_now())
+            )
+            require(result.rowcount == 1, "DOC_NOT_READY", "仅可重试失败文档")
         pending = dict(self._document_view(row), status="pending", error_code=None, error_message=None)
         return pending, row["source_id"] is not None
 
@@ -1401,7 +1420,7 @@ class PersistentWorkspace:
             require(bool(filters.get("source_id")), "VALIDATION_ERROR", "筛选必须指定会话")
             bounds(filters)
         with self.db.read() as connection:
-            self.conversation(connection, conversation_id)
+            require(self.conversation(connection, conversation_id)["kb_id"] == kb_id)
             history = self.list_messages(connection, conversation_id)
         allowed = {
             row["msg_id"] for row in self.select(scope, filters)
@@ -1422,7 +1441,7 @@ class PersistentWorkspace:
         created = _utc_now()
         pair_ids = [uid(), uid()]
         with self.db.write() as connection:
-            self.conversation(connection, conversation_id, lock=True)
+            require(self.conversation(connection, conversation_id, lock=True)["kb_id"] == kb_id)
             maximum = connection.execute(
                 select(func.max(messages.c.seq)).where(
                     messages.c.conversation_id == conversation_id

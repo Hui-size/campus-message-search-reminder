@@ -29,12 +29,18 @@ def create_app(
         raise RuntimeError("mode 与 settings.mode 不一致")
 
     database = None
+    runtime = None
     persistent_router = None
     if settings.mode != "mock":
         from app.api.persistent import create_router
         from app.db.database import Database
         from app.rag.qa import RagService
 
+        if settings.rag_mode == "real" and rag_factory is None:
+            from app.rag.real import RagRuntime
+
+            runtime = RagRuntime()
+            rag_factory = runtime
         database = Database(settings)
         persistent_router = create_router(
             database,
@@ -46,10 +52,16 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_application):
         try:
+            if runtime is not None:
+                import asyncio
+
+                await asyncio.to_thread(runtime.start)
             yield
         finally:
             if database is not None:
                 database.dispose()
+            if runtime is not None:
+                await runtime.close()
 
     application = FastAPI(title=SPEC["info"]["title"], lifespan=lifespan)
     application.state.settings = settings

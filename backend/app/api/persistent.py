@@ -112,7 +112,8 @@ def create_router(
         return ok(w.user)
 
     @router.get("/kbs")
-    async def kbs(w=protected):
+    async def kbs(response: Response, w=protected):
+        response.headers["X-RAG-Mode"] = settings.rag_mode
         return ok(w.list_kbs())
 
     @router.post("/kbs", status_code=201)
@@ -125,7 +126,7 @@ def create_router(
 
     @router.delete("/kbs/{kb_id}")
     async def delete_kb(kb_id: UUID, w=protected):
-        return ok(w.delete_kb(str(kb_id)))
+        return ok(await asyncio.to_thread(w.delete_kb, str(kb_id)))
 
     @router.get("/documents")
     async def docs(kb_id: UUID, w=protected):
@@ -161,7 +162,7 @@ def create_router(
 
     @router.delete("/documents/{doc_id}")
     async def delete_doc(doc_id: UUID, w=protected):
-        return ok(w.delete_document(str(doc_id)))
+        return ok(await asyncio.to_thread(w.delete_document, str(doc_id)))
 
     @router.post("/chat/conversations", status_code=201)
     async def create_chat(data=body("ConversationInput"), w=protected):
@@ -183,6 +184,8 @@ def create_router(
             data["mode"],
         )
         filters = data.get("filters")
+        if settings.rag_mode == "real" and mode == "hybrid":
+            raise ContractError("VALIDATION_ERROR", "尚未接入联网搜索，请关闭联网选项后提问")
         require(conversation_id not in w.busy, "BUSY", "会话生成中")
         scope, raw_history, allowed = w.begin_generation(
             data["kb_id"], conversation_id, mode, filters
@@ -239,7 +242,8 @@ def create_router(
                 async for part in w.rag.answer_stream(question, recent, evidence):
                     answer += part
                     yield event("delta", dict(text=part))
-                    await asyncio.sleep(0.03)
+                    if settings.rag_mode == "mock":
+                        await asyncio.sleep(0.03)
                 yield event("sources", evidence)
                 saved = w.save_turn(
                     scope["kb_id"],
@@ -299,6 +303,8 @@ def create_router(
 
     @router.post("/reports", status_code=201)
     async def build_report(data=body("ReportInput"), w=protected):
+        if settings.rag_mode == "real" and data["mode"] == "hybrid":
+            raise ContractError("VALIDATION_ERROR", "尚未接入联网搜索，请关闭联网选项后生成报告")
         return ok(await w.build_report(data))
 
     @router.get("/reports")

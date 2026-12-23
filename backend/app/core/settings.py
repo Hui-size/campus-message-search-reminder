@@ -28,6 +28,13 @@ class Settings:
     session_secret: str
     storage_dir: Path
     token_ttl_seconds: int = 7200
+    rag_mode: str = "mock"
+
+    def __post_init__(self):
+        if self.rag_mode not in {"mock", "real"}:
+            raise RuntimeError("RAG_MODE 必须是 mock 或 real")
+        if self.rag_mode == "real" and self.mode == "mock":
+            raise RuntimeError("真实向量索引需要持久化原文，请设置 APP_MODE=sqlite 或 mysql")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -43,8 +50,9 @@ class Settings:
             env.get("STORAGE_DIR", str(ROOT / "backend" / "var" / "storage"))
         ).resolve()
         ttl = _positive_int(env, "TOKEN_TTL_SECONDS", 7200)
+        rag_mode = env.get("RAG_MODE", "mock").strip().lower()
         if mode == "mock":
-            return cls(mode, database_url, secret, storage, ttl)
+            return cls(mode, database_url, secret, storage, ttl, rag_mode)
         if not database_url:
             raise RuntimeError("持久模式必须配置 DATABASE_URL")
         if mode == "mysql" and not database_url.startswith("mysql+pymysql://"):
@@ -61,4 +69,4 @@ class Settings:
             raise RuntimeError("sqlite 模式必须使用文件数据库，以保证重启验证有效")
         if len(secret.encode("utf8")) < 32:
             raise RuntimeError("SESSION_SECRET 至少需要 32 字节随机内容")
-        return cls(mode, database_url, secret, storage, ttl)
+        return cls(mode, database_url, secret, storage, ttl, rag_mode)

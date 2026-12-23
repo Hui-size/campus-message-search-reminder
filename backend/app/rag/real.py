@@ -21,6 +21,8 @@ from app.contracts import (
     Scope,
 )
 
+from app.core.timefmt import parse_time
+
 from .chat import ChatPool
 from .retrieval.fusion import rrf
 from .retrieval.lexical import bm25
@@ -127,6 +129,10 @@ class RealRagService:
     def delete_document(self, key: DocumentKey) -> None:
         checked_ids(key, ("user_id", "kb_id", "doc_id"))
         execute(self.index.delete, key, index=True)
+
+    def delete_kb(self, scope: Scope) -> None:
+        checked_ids(scope, ("user_id", "kb_id"))
+        execute(self.index.delete_kb, scope, index=True)
 
     def _ready(self, scope):
         checked_ids(scope, ("user_id", "kb_id"))
@@ -255,6 +261,9 @@ class RealRagService:
             }
             for s in sources
         ]
+        for item in excerpts:
+            if item["type"] == "chat":
+                item["sent_at"] = parse_time(item["sent_at"]).isoformat()
         chat_rules = (
             (
                 "聊天摘录按原始时间排列，先核对事项和发送人，说明原通知和后续改期依据。"
@@ -294,7 +303,7 @@ class RealRagService:
             raise ContractError("MODEL_UNAVAILABLE", "生成结果为空")
 
 
-def build_rag(repo: Repository, reader: ChatReader | None = None) -> RealRagService:
+def _connect(http_clients=None):
     try:
         from pymilvus import MilvusClient
 
@@ -302,16 +311,47 @@ def build_rag(repo: Repository, reader: ChatReader | None = None) -> RealRagServ
     except ImportError:
         raise ContractError("MODEL_UNAVAILABLE", "请安装 RAG 可选依赖") from None
 
-    provider = execute(Paratera)
+    provider = execute(lambda: Paratera(http_clients=http_clients))
     client = execute(
         lambda: MilvusClient(
             uri=os.getenv("MILVUS_URI", "http://localhost:19530"), timeout=10
         ),
         index=True,
     )
-    return RealRagService(
-        repo,
-        MilvusIndex(client, os.getenv("MILVUS_COLLECTION", "msks_chunks_v1")),
-        provider,
-        reader=reader,
-    )
+    return MilvusIndex(client, os.getenv("MILVUS_COLLECTION", "msks_chunks_v1")), provider
+
+
+def build_rag(repo: Repository, reader: ChatReader | None = None) -> RealRagService:
+    return RealRagService(repo, *_connect(), reader=reader)
+
+
+class RagRuntime:
+    """Share connections and CPU weights, never a user's repository or history."""
+
+    def __init__(self):
+        self.index = self.provider = self.clients = None
+
+    def start(self):
+        import httpx
+
+        self.clients = (httpx.Client(), httpx.AsyncClient())
+        self.index, self.provider = _connect(self.clients)
+        execute(self.index.ensure, index=True)
+        execute(shared_reranker.load)
+
+    def __call__(self, repo, reader):
+        if self.index is None:
+            raise ContractError("INDEX_UNAVAILABLE", "真实检索服务未启动")
+        return RealRagService(repo, self.index, self.provider, reader=reader)
+
+    async def close(self):
+        try:
+            if self.index is not None:
+                self.index.client.close()
+        finally:
+            self.index = self.provider = None
+            if self.clients:
+                sync, asynchronous = self.clients
+                sync.close()
+                await asynchronous.aclose()
+                self.clients = None
