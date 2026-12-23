@@ -13,11 +13,11 @@ from app.contracts import (
     Scope,
     Suggestion,
 )
+from app.core.timefmt import parse_time
 from app.rag.qa import local_evidence
 
 from . import analysis, reports
 from .suggestions import suggest
-from .timefmt import parse_time
 from .tools.search import search
 
 

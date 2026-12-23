@@ -18,6 +18,10 @@ const context = await browser.newContext({
   acceptDownloads: true,
 });
 const page = await context.newPage();
+// Keep the calendar scenario stable across midnight and the deadlines ahead
+// of the server clock. Only the browser clock is fixed; timers still run.
+const year = new Date().getUTCFullYear() + 1;
+await page.clock.setFixedTime(new Date(`${year}-12-22T10:00:00+08:00`));
 page.setDefaultTimeout(10_000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -59,7 +63,7 @@ try {
               assignee: "蓝组",
               location: "学习通",
               evidence_ids: [request.msg_ids[0]],
-              due_at: "2026-12-25T17:00:00+08:00",
+              due_at: `${year}-12-25T17:00:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "请核对任务归属并选择提醒时间",
@@ -69,7 +73,7 @@ try {
               assignee: "红组",
               location: "",
               evidence_ids: [request.msg_ids[1]],
-              due_at: "2026-12-26T12:00:00+08:00",
+              due_at: `${year}-12-26T12:00:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "请核对任务归属并选择提醒时间",
@@ -81,7 +85,7 @@ try {
               assignee: "红组",
               location: "",
               evidence_ids: [request.msg_ids[1]],
-              due_at: "2026-12-30T12:00:00+08:00",
+              due_at: `${year}-12-30T12:00:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "检测到改期通知，请选择要更新的旧待办并核对",
@@ -91,7 +95,7 @@ try {
               assignee: "蓝组",
               location: "学习通",
               evidence_ids: [request.msg_ids[0]],
-              due_at: "2026-12-25T17:00:00+08:00",
+              due_at: `${year}-12-25T17:00:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "请核对任务归属并选择提醒时间",
@@ -155,7 +159,7 @@ try {
   await page
     .locator("textarea")
     .fill(
-      "2026-12-21 10:00 | 张老师 | 蓝组请在 12 月 25 日 17:00 前提交项目报告到学习通。\n2026-12-21 10:10 | 李老师 | 红组请在 12 月 26 日 12:00 前报名答辩。",
+      `${year}-12-21 10:00 | 张老师 | 蓝组请在 12 月 25 日 17:00 前提交项目报告到学习通。\n${year}-12-21 10:10 | 李老师 | 红组请在 12 月 26 日 12:00 前报名答辩。`,
     );
   await click("导入文本");
   await page.getByText("已可用", { exact: true }).waitFor();
@@ -168,8 +172,8 @@ try {
   assert.equal(await page.locator(".suggestion-card").count(), 2);
   const firstCard = page.locator(".suggestion-card").nth(0);
   const secondCard = page.locator(".suggestion-card").nth(1);
-  await firstCard.getByText("2026-12-25 17:00").waitFor();
-  await secondCard.getByText("2026-12-26 12:00").waitFor();
+  await firstCard.getByText(`${year}-12-25 17:00`).waitFor();
+  await secondCard.getByText(`${year}-12-26 12:00`).waitFor();
   assert.match(await firstCard.textContent(), /蓝组请在 12 月 25 日/);
   assert.doesNotMatch(await firstCard.textContent(), /红组请在/);
   assert.match(await secondCard.textContent(), /红组请在 12 月 26 日/);
@@ -189,11 +193,11 @@ try {
   await dialog.waitFor();
   const dueInput = dialog.getByLabel("截止时间");
   const remindInput = dialog.getByLabel("提醒时间");
-  assert.equal(await dueInput.inputValue(), "2026-12-26T12:00");
+  assert.equal(await dueInput.inputValue(), `${year}-12-26T12:00`);
   assert.equal(await remindInput.inputValue(), "");
   const createButton = dialog.getByRole("button", { name: "确认创建" });
   assert.equal(await createButton.isDisabled(), true);
-  await remindInput.fill("2026-12-26T11:00");
+  await remindInput.fill(`${year}-12-26T11:00`);
   assert.equal(await createButton.isDisabled(), false);
   await createButton.click();
   await page.getByText("响应丢失模拟", { exact: true }).waitFor();
@@ -229,13 +233,13 @@ try {
     .locator(".el-dialog")
     .filter({ hasText: "核对新旧差异" });
   await editDialog.waitFor();
-  await editDialog.getByLabel("截止时间").fill("2026-12-28T18:00");
-  await editDialog.getByLabel("提醒时间").fill("2026-12-28T17:00");
+  await editDialog.getByLabel("截止时间").fill(`${year}-12-28T18:00`);
+  await editDialog.getByLabel("提醒时间").fill(`${year}-12-28T17:00`);
   await editDialog
     .getByRole("heading", { name: "新旧差异", exact: true })
     .waitFor();
-  assert.match(await editDialog.textContent(), /2026-12-26 12:00/);
-  assert.match(await editDialog.textContent(), /2026-12-28 18:00/);
+  assert.match(await editDialog.textContent(), new RegExp(`${year}-12-26 12:00`));
+  assert.match(await editDialog.textContent(), new RegExp(`${year}-12-28 18:00`));
   const concurrent = await api(
     "/reminders/" + reminderId,
     "PATCH",
@@ -263,7 +267,10 @@ try {
   assert.equal(afterConflict[0].reminder_id, reminderId);
   assert.equal(afterConflict[0].title, "报名答辩");
   assert.equal(afterConflict[0].version, 3);
-  assert.equal(afterConflict[0].due_at, "2026-12-28T18:00:00+08:00");
+  assert.equal(
+    Date.parse(afterConflict[0].due_at),
+    Date.parse(`${year}-12-28T18:00:00+08:00`),
+  );
 
   await page.getByText("消息中心", { exact: true }).first().click();
   await page.getByText("2 条消息", { exact: true }).waitFor();
@@ -286,8 +293,8 @@ try {
     .getByRole("heading", { name: "新旧差异", exact: true })
     .waitFor();
   const rescheduleText = await rescheduleDialog.textContent();
-  assert.match(rescheduleText, /2026-12-28 18:00/);
-  assert.match(rescheduleText, /2026-12-30 12:00/);
+  assert.match(rescheduleText, new RegExp(`${year}-12-28 18:00`));
+  assert.match(rescheduleText, new RegExp(`${year}-12-30 12:00`));
   assert.match(rescheduleText, /确认后 PATCH 同一条待办/);
   await capture(rescheduleDialog, {
     path: evidenceDir + "reschedule-diff-desktop.png",
@@ -297,7 +304,10 @@ try {
   target = (await api("/reminders?kb_id=" + kb.kb_id)).json.data[0];
   assert.equal(target.reminder_id, reminderId);
   assert.equal(target.version, 4);
-  assert.equal(target.due_at, "2026-12-30T12:00:00+08:00");
+  assert.equal(
+    Date.parse(target.due_at),
+    Date.parse(`${year}-12-30T12:00:00+08:00`),
+  );
   assert.equal(reminderWrites.filter((item) => item.method === "POST").length, 2);
   await page.getByText("消息中心", { exact: true }).first().click();
   await page.getByText("2 条消息", { exact: true }).waitFor();
@@ -322,8 +332,8 @@ try {
     location: "学习通",
     evidence_ids: [chatRows[1].msg_id],
     request_id: crypto.randomUUID(),
-    due_at: "2026-12-22T23:00:00+08:00",
-    remind_at: "2026-12-22T22:00:00+08:00",
+    due_at: `${year}-12-22T23:00:00+08:00`,
+    remind_at: `${year}-12-22T22:00:00+08:00`,
   });
   assert.equal(near.status, 201);
   await click("刷新");
@@ -361,8 +371,8 @@ try {
   await page.getByText("报告", { exact: true }).first().click();
   const reportSource = page.getByLabel("报告来源");
   await reportSource.selectOption({ index: 1 });
-  await page.getByLabel("报告开始时间").fill("2026-12-21T10:05");
-  await page.getByLabel("报告结束时间").fill("2026-12-22T00:00");
+  await page.getByLabel("报告开始时间").fill(`${year}-12-21T10:05`);
+  await page.getByLabel("报告结束时间").fill(`${year}-12-22T00:00`);
   await click("生成会话摘要");
   const chatAnalysis = page.locator(".analysis-result").filter({
     hasText: "聊天摘要",
@@ -376,7 +386,7 @@ try {
   const report = page.locator("article").filter({ hasText: "# 报名答辩" });
   assert.match(
     await report.textContent(),
-    /聊天会话：课程群 · 2026-12-21 10:05 至 2026-12-22 00:00/,
+    new RegExp(`聊天会话：课程群 · ${year}-12-21 10:05 至 ${year}-12-22 00:00`),
   );
   await report.locator(".citation").first().click();
   await page.locator(".focus").getByText(/红组请在 12 月 26 日/).waitFor();

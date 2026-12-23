@@ -162,7 +162,6 @@ excerpts_for_sender(chunk, "张老师")
 ## 5. 未完成与风险
 
 - 尚未把 `plan_chat_chunks()` 接入 `services/inbox.py` 或 `services/persistent.py`，避免与王俊康的改动冲突；当前线上路径仍是旧的“每条消息 500 字、position=0”实现。
-- 粘贴文本超过约 1 MiB 时，Starlette 表单默认上限会先返回 400（`Field exceeded maximum size of 1024KB`），到不了路由里的 2 MiB 校验；文件上传路径可正常返回 413。此为 API 层问题，建议王俊康确认是否需要调高表单上限或统一改走文件上传。
 - A9 已在现有服务路径和 SQLite 重启场景通过；接入新分块后需要再跑一次同一组用例，重点检查多消息块的引用摘录不串人。
 - 普通 PDF 已完成真实正文与页码解析，空白/扫描/损坏/加密异常均有测试，详见 [documents-pdf.md](documents-pdf.md)。
 - 本记录只覆盖解析与分块纯函数及现有内存/API/SQLite 回归，不代表真实 MySQL、对象存储或真实模型/向量链路已通过。
@@ -170,7 +169,10 @@ excerpts_for_sender(chunk, "张老师")
 
 ## 6. 复验命令
 
+合并后已统一聊天导入上限。网页将粘贴内容按 UTF-8 原样发送，避免表单换行转换增加字节数。接口仍接受 `text` 或 `file`，正好 2 MiB（2,097,152 字节）允许导入，超过时网页提示分批，直接调用接口返回 413 和 `FILE_TOO_LARGE`。普通附件上限不变。
+
 ```powershell
+backend/.venv/Scripts/python -B -m pytest backend/tests/test_chat_boundaries.py -q -p no:cacheprovider
 backend/.venv/Scripts/python -B -m pytest backend/tests/test_documents_chat.py -q -p no:cacheprovider
 backend/.venv/Scripts/python -B -m pytest backend/tests/test_inbox.py -q -p no:cacheprovider
 backend/.venv/Scripts/python -B -m pytest "backend/tests/test_persistent.py::test_retry_and_interrupted_recovery" "backend/tests/test_persistent.py::test_full_contract_restart_and_cleanup" -q -p no:cacheprovider

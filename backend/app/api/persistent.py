@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import AwareDatetime
 
+from app.api.chat_import import ChatImport, chat_form
 from app.contracts import ContractError
 from app.core.config import SPEC, uid
 from app.core.security import issue_token, read_token
@@ -336,39 +337,14 @@ def create_router(
 
     @router.post("/chat-imports", status_code=202)
     async def import_chat(
-        background: BackgroundTasks,
-        kb_id: UUID = Form(...),
-        source_id: UUID = Form(...),
-        text: str | None = Form(None),
-        file: UploadFile | None = None,
-        w=protected,
+        background: BackgroundTasks, w=protected, form: ChatImport = Depends(chat_form)
     ):
-        w.scope(str(kb_id))
-        grouped = w.list_sources(str(kb_id))
-        require(any(item["source_id"] == str(source_id) for item in grouped))
-        require(
-            (text is None) != (file is None), "VALIDATION_ERROR", "请粘贴文本或选择一个 TXT"
-        )
-        if file:
-            require(
-                (file.filename or "").lower().endswith(".txt"),
-                "UNSUPPORTED_TYPE",
-                "仅支持 TXT",
-            )
-            raw = await file.read(2 * 1024 * 1024 + 1)
-        else:
-            raw = text.encode()
-        require(len(raw) <= 2 * 1024 * 1024, "FILE_TOO_LARGE", "联调版聊天文本最多 2 MiB")
-        try:
-            content = raw.decode("utf-8-sig")
-        except UnicodeError as exc:
-            raise ContractError("VALIDATION_ERROR", "请使用 UTF-8 编码") from exc
+        kb_id, source_id = str(form.kb_id), str(form.source_id)
+        w.scope(kb_id)
+        grouped = w.list_sources(kb_id)
+        require(any(item["source_id"] == source_id for item in grouped))
         pending = await asyncio.to_thread(
-            w.import_chat,
-            str(kb_id),
-            str(source_id),
-            content,
-            process=False,
+            w.import_chat, kb_id, source_id, await form.content(), process=False
         )
         background.add_task(w._index_chat, pending["doc_id"])
         return ok(pending)

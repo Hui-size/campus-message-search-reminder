@@ -161,6 +161,11 @@ async function followDocument(
   }
 }
 async function upload(file?: File) {
+  // FormData 的文本字段会把换行扩为 CRLF。以 UTF-8 文件发送，保留粘贴的字节数。
+  const payload =
+    file ?? new File([text.value], "chat.txt", { type: "text/plain;charset=utf-8" });
+  if (payload.size > 2 * 1024 * 1024)
+    throw new Error("聊天文本最多 2 MiB，请分批导入。");
   const kb = props.kb,
     sourceId = source.value;
   importAbort?.abort();
@@ -170,8 +175,7 @@ async function upload(file?: File) {
   const form = new FormData();
   form.append("kb_id", kb);
   form.append("source_id", sourceId);
-  if (file) form.append("file", file);
-  else form.append("text", text.value);
+  form.append("file", payload);
   const doc = await api<Model["Document"]>(
     "/chat-imports",
     "POST",

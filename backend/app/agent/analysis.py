@@ -2,8 +2,9 @@
 
 import re
 
+from app.core.timefmt import format_beijing
+
 from .suggestions import suggest
-from .timefmt import format_beijing
 
 
 def _moment(value):

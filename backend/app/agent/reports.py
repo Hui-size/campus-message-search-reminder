@@ -1,6 +1,6 @@
 """Markdown 报告。聊天周报分列已确认与待核实事项，并保留原消息引用。"""
 
-from .timefmt import format_beijing
+from app.core.timefmt import format_beijing
 
 _STATUS = {"pending": "待处理", "completed": "已完成", "cancelled": "已取消"}
 

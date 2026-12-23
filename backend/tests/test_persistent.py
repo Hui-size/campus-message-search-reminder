@@ -235,6 +235,7 @@ def test_full_contract_restart_and_cleanup(tmp_path):
         )
         filtered_text = api.call("POST", "chat/stream", json=filtered)
         assert rows[3]["msg_id"] in filtered_text
+        assert "2026-12-22 09:00 张老师" in filtered_text
         assert "林同学" not in filtered_text
         persisted = api.call("GET", history_path)
         assert len(persisted) == 4

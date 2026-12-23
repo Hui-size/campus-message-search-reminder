@@ -10,6 +10,8 @@ from app.contracts import (
     Scope,
 )
 
+from app.core.timefmt import format_beijing
+
 from .chat import ChatPool, relevant, warnings_for
 from .indexing import MockIndex
 from .retrieval.mock import rank
@@ -95,7 +97,8 @@ class RagService(MockIndex):
         if evidence["sources"][0]["type"] == "chat":
             yield "按发送时间整理的原消息（北京时间）\n"
             for item in evidence["sources"]:
-                yield f"[{item['ref']}] {item['sent_at'][:16].replace('T', ' ')} {item['sender']}：{item['excerpt']}\n"
+                sent_at = format_beijing(item["sent_at"])
+                yield f"[{item['ref']}] {sent_at} {item['sender']}：{item['excerpt']}\n"
             return
         yield "模拟回答 · 以下为示例摘录\n"
         for item in evidence["sources"]:

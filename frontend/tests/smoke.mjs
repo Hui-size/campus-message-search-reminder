@@ -62,7 +62,12 @@ try {
     .filter({ hasText: "demo.md" })
     .getByText("分析")
     .click();
-  await page.getByText(/模拟摘要/).waitFor();
+  await page
+    .locator("article")
+    .filter({ hasText: "demo.md" })
+    .locator(".analysis-result")
+    .filter({ hasText: /摘要：\s*文档样例/ })
+    .waitFor();
   await click("问答");
   const scope = page.getByLabel("检索来源");
   await scope.selectOption({ index: 1 });

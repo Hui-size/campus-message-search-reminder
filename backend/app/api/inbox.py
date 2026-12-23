@@ -1,18 +1,17 @@
 """v2 消息与待办路由，JSON 请求按统一契约校验。"""
 
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import AwareDatetime
 
+from app.api.chat_import import ChatImport, chat_form
 from app.api.routes import auth, body, listing, ok, run_index
-from app.contracts import ContractError
 from app.db.memory import require
 
 router = APIRouter(prefix="/api")
-LIMIT = 2 * 1024 * 1024
 
 
 @router.post("/message-sources", status_code=201)
@@ -38,32 +37,10 @@ async def sources(kb_id: UUID, w=auth):
 
 
 @router.post("/chat-imports", status_code=202)
-async def upload(
-    kb_id: Annotated[UUID, Form()],
-    source_id: Annotated[UUID, Form()],
-    text: str | None = Form(None),
-    file: UploadFile | None = None,
-    w=auth,
-):
-    w.inbox.source(str(kb_id), str(source_id))
-    require(
-        (text is None) != (file is None), "VALIDATION_ERROR", "请粘贴文本或选择一个 TXT"
-    )
-    if file:
-        require(
-            (file.filename or "").lower().endswith(".txt"),
-            "UNSUPPORTED_TYPE",
-            "仅支持 TXT",
-        )
-        raw = await file.read(LIMIT + 1)
-    else:
-        raw = text.encode()
-    require(len(raw) <= LIMIT, "FILE_TOO_LARGE", "联调版聊天文本最多 2 MiB")
-    try:
-        content = raw.decode("utf-8-sig")
-    except UnicodeError as exc:
-        raise ContractError("VALIDATION_ERROR", "请使用 UTF-8 编码") from exc
-    doc = w.inbox.import_text(str(kb_id), str(source_id), content, pending=True)
+async def upload(w=auth, form: ChatImport = Depends(chat_form)):
+    kb_id, source_id = str(form.kb_id), str(form.source_id)
+    w.inbox.source(kb_id, source_id)
+    doc = w.inbox.import_text(kb_id, source_id, await form.content(), pending=True)
     await run_index(w, doc["doc_id"])
     return ok(doc)
 
