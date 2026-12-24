@@ -12,7 +12,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from app.contracts import ContractError
 from app.core.config import SPEC, now, uid
 from app.db.memory import require
-from app.rag.qa import local_evidence
+from app.rag.qa import prepare_answer
 from app.services.workspace import Workspace
 
 router = APIRouter(prefix="/api")
@@ -320,19 +320,11 @@ async def stream(data=body("ChatInput"), w=auth):
                 for pair in valid[-3:]
                 for m in pair
             ]
-            query = await w.rag.rewrite(q, recent)
-            evidence = (
-                await w.agent.collect(scope, query, q)
-                if mode == "hybrid"
-                else local_evidence(
-                    await asyncio.to_thread(
-                        w.rag.retrieve, scope, query, filters=filters
-                    ),
-                    filters,
-                )
+            evidence, stream_parts = await prepare_answer(
+                w, w.inbox, scope, q, recent, filters, mode
             )
             answer = ""
-            async for part in w.rag.answer_stream(q, recent, evidence):
+            async for part in stream_parts:
                 answer += part
                 yield event("delta", dict(text=part))
                 await asyncio.sleep(0.03)

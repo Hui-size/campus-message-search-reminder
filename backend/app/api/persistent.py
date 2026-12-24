@@ -24,7 +24,7 @@ from app.contracts import ContractError
 from app.core.config import SPEC, uid
 from app.core.security import issue_token, read_token
 from app.db.database import Database
-from app.rag.qa import RagService, local_evidence
+from app.rag.qa import RagService, prepare_answer
 from app.services.persistent import (
     ATTACHMENT_LIMIT,
     PersistentWorkspace,
@@ -227,19 +227,11 @@ def create_router(
                     for pair in valid[-3:]
                     for message in pair
                 ]
-                query = await w.rag.rewrite(question, recent)
-                evidence = (
-                    await w.agent.collect(scope, query, question)
-                    if mode == "hybrid"
-                    else local_evidence(
-                        await asyncio.to_thread(
-                            w.rag.retrieve, scope, query, filters=filters
-                        ),
-                        filters,
-                    )
+                evidence, stream_parts = await prepare_answer(
+                    w, w, scope, question, recent, filters, mode
                 )
                 answer = ""
-                async for part in w.rag.answer_stream(question, recent, evidence):
+                async for part in stream_parts:
                     answer += part
                     yield event("delta", dict(text=part))
                     if settings.rag_mode == "mock":

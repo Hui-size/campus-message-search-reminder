@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent.intelligence import FALLBACK, LIMIT
+from app.agent.analysis import summarize_chat
 from app.agent.suggestions import suggest
 from app.agent.workflow import AgentService
 from app.contracts import ContractError
@@ -49,6 +50,26 @@ def test_conflicting_deadlines_require_explicit_change():
     item, = suggest(rows(*texts, "蓝组报告调整为本周五下午四点"))
     assert item["due_at"] == "2026-12-25T16:00:00+08:00"
     assert len(item["evidence_ids"]) == 3
+
+
+def test_reschedule_summary_describes_evidence_without_guessing_confirmation():
+    data = rows("蓝组请在本周五 17:00 前提交项目报告。", "蓝组报告改到 12 月 28 日 18:00 截止。")
+    summary = summarize_chat(data)
+    point = summary["key_points"][0]
+    assert "12 月 25 日 17:00" in point and "12 月 28 日 18:00" in point
+    assert "确认" not in point
+    assert suggest(data)[0]["needs_review"] is True
+
+
+def test_vague_resubmission_clears_old_deadline_without_inventing_a_time():
+    notice = "蓝组项目报告下周再交，地点为综合楼709室。"
+    for data in (rows(notice), rows("蓝组明天上午九点提交项目报告", notice)):
+        item, = suggest(data)
+        assert item["title"] == "提交项目报告" and item["assignee"] == "蓝组"
+        assert item["location"] == "综合楼709室"
+        assert item["needs_review"] and item["due_at"] is None
+        assert item["evidence_ids"] == [row["msg_id"] for row in data]
+    assert suggest(rows("蓝组下周再交流。", "报告下周再交？")) == []
 
 
 def test_different_sender_cannot_silently_change_or_cancel():

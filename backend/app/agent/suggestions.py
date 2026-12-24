@@ -35,6 +35,7 @@ _RESCHEDULE_RE = re.compile(r"改到|改为|改成|改至|再次改|延期|推�
 _CANCEL_RE = re.compile(r"取消|不用交|不必交|作废|不交了|不用提交|无需提交|不再提交")
 _CHANNEL_CHANGE = re.compile(r"(?:地点|平台|渠道|提交方式|交付方式)\s*(?:改为|改成|调整为|改到|改至|更正为)\s*([\w-]{2,40})")
 _VAGUE_RE = re.compile(r"待定|另行通知|再通知|未定|不确定|下周")
+_DEFER_SUBMISSION = re.compile(r"下周\s*再(?:提)?交(?=$|[，,。；;！!\s]|到|至|作业|报告|项目|实验)")
 _NOTE_RE = re.compile(r"方式不变|不变|同上|照旧")
 
 
@@ -258,7 +259,7 @@ def _location(body):
     patterns = (
         r"(?:交到|提交到|交至|提交至)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12})",
         r"(?:提交|上交|交)[^，。；,;]{0,20}?到\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12})",
-        r"(?:地点|平台|渠道)[：:]\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12})",
+        r"(?:地点|平台|渠道)(?:为|是|[：:])\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12})",
     )
     for pattern in patterns:
         match = re.search(pattern, body)
@@ -365,10 +366,8 @@ def _reason(task):
             if task.update_sent is not None
             else "后续"
         )
-        parts.append(
-            f"{original}；{when}的通知改期至 {_fmt(task.due)}，"
-            "该改期尚未经确认，请核对后采纳"
-        )
+        # 摘要和建议共用这段证据说明。聊天原文无法证明用户是否已确认。
+        parts.append(f"{original}；{when}的通知改期至 {_fmt(task.due)}，请核对通知原文")
     elif task.is_update:
         parts.append("收到改期通知，但未同时选中原通知，请核对原截止时间后再确认")
     else:
@@ -417,6 +416,8 @@ def suggest(rows, *, hints=None, cancelled=None):
         channel = _CHANNEL_CHANGE.search(body)
         location = channel[1] if channel else _location(body) or (hint.location if hint else "")
         is_update = bool(_RESCHEDULE_RE.search(body)) and not (channel and due is None)
+        if _DEFER_SUBMISSION.search(body) and (topic or assignee or tasks):
+            is_update = True
         is_cancel = bool(_CANCEL_RE.search(body))
         rule_action = _ACTION_RE.search(body)
         action = bool(rule_action or hint or is_update)
