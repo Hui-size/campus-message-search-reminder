@@ -16,9 +16,11 @@ dist/
 .vite/
 *.tsbuildinfo
 # Private runtime data
+backend/var/
 storage/
 uploads/
 data/
+models/
 vectorstore/
 .cache/
 *.log

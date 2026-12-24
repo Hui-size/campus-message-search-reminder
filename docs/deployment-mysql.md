@@ -16,7 +16,7 @@
 
 ## 2. 空库首次部署
 
-要求 Docker Engine 与 Compose v2；本机无需安装 Python、MySQL 或 Node。
+要求 Docker Engine 与 Compose v2；本机无需安装 Python、MySQL 或 Node。默认编排使用离线确定性检索，不安装真实 RAG 的可选依赖。
 
 ```powershell
 Copy-Item .env.mysql.example .env.mysql
@@ -41,6 +41,32 @@ docker compose --env-file .env.mysql -f compose.mysql.yaml ps
 MySQL 容器的首次空卷会执行 `docs/contracts/schema.sql`（已包含 003 的 `messages.filters`）。`mysql-data` 只挂内部网络；`attachment-data` 只挂后端；浏览器只访问绑定 `127.0.0.1:${WEB_PORT}` 的 Nginx。Nginx 对 `/api/` 关闭请求/响应缓冲并保留 180 秒读取超时，SSE 不会整段缓冲。
 
 打开 `http://127.0.0.1:8080`，用合成账号完成注册、创建库、导入、确认、重启后端后再登录验证。后端健康检查请求静态 OpenAPI，不返回数据库或密钥；真正的数据库可用性由启动校验与业务请求验证。
+
+### 2.1 可选接入真实 RAG
+
+真实模型不在默认镜像中静默启用。先准备三项外部资源：
+
+1. 可被后端容器访问的 Milvus。默认 `MILVUS_URI=http://host.docker.internal:19530` 表示宿主机上已运行的 Milvus；若使用同一 Docker 网络中的服务名，改成实际地址和集合名。
+2. 已授权的本地 `BAAI/bge-reranker-base` 目录，含 `config.json` 与权重，把 `.env.mysql` 的 `RERANKER_DIR` 指向该宿主机目录，容器内只读挂到 `/models`。
+3. 独立并行云密钥、兼容 OpenAI 的地址及 Embedding/DeepSeek 模型名。不要写进 Compose、README 或 Git。
+
+在私有的 `.env.mysql` 中至少设置：
+
+```dotenv
+RAG_MODE=real
+INSTALL_RAG=1
+MILVUS_URI=http://host.docker.internal:19530
+MILVUS_COLLECTION=campus_messages_real_v1
+RERANKER_DIR=C:/private-models/bge-reranker-base
+PARATERA_API_KEY=replace-with-private-key
+PARATERA_BASE_URL=replace-with-openai-compatible-base-url
+EMBEDDING_MODEL=GLM-Embedding-3
+DEEPSEEK_MODEL=DeepSeek-V4.1-Flash
+```
+
+`INSTALL_RAG=1` 会让镜像在构建时安装 `backend/app/rag/requirements.txt`，体积和构建时间都会明显增加；设为 `0` 时仍只有基础依赖。修改依赖或真实开关后要重新 `up -d --build`。首次启动还会校验 Milvus 集合结构并加载 CPU 重排模型，应等待后端健康后再打开页面；`GET /api/kbs` 的 `X-RAG-Mode` 应为 `real`。
+
+真实模式在导入时调用 Embedding 并写入向量，问答时调用查询嵌入、重排与流式生成，因此需要付费授权。Milvus、本地模型或云端任一项不可用时，启动或业务请求必须显式失败，不能伪装成已使用真实模型；修复后对失败批次执行重试。具体验收步骤、费用边界与故障表现见 [真实检索与问答](real-rag.md)。
 
 ## 3. 数据库迁移
 
@@ -99,6 +125,8 @@ backend/.venv/Scripts/python -B -m uvicorn app.main:app --app-dir backend --host
 
 停止并重新运行同一条 uvicorn 命令，再登录即可看到之前的测试库和数据。该模式要求文件数据库，不允许 `:memory:`，因为内存库不能证明重启持久性。SQLite 仅适合单实例验证；正式并发与部署使用 MySQL 配置。
 
-## 7. 服务装配边界
+## 7. 服务装配与已验证边界
 
-`create_app(settings=..., rag_factory=...)` 可注入实现现有 `RAG` 协议的对象；默认注入读取数据库授权范围的确定性本地检索，不调用云端模型。向量索引或模型适配器替换时应继续遵守 `ChatReader.select/candidates` 授权接口，并在确认/报告读取时重新检查来源。当前交付证明数据库、权限、事务和确定性检索接线；没有密钥的本机环境未调用真实云模型或 Milvus，不能把本地联调文本当成模型准确率。
+`create_app(settings=..., rag_factory=...)` 可注入实现现有 `RAG` 协议的对象。持久模式的 `RAG_MODE=mock` 仍由数据库授权范围驱动确定性本地检索；`RAG_MODE=real` 由 `RagRuntime` 在生命周期内显式装配 Milvus、并行云模型和共享 CPU 重排器，失败时关闭资源并拒绝启动，不回退到本地模拟。自定义向量或模型适配器仍须遵守 `ChatReader.select/candidates`，在确认和报告读取时重新检查来源。
+
+仓库的离线生命周期测试用替身证明真实工厂、共享连接、授权检索、稳定分块重试、向量删除与错误脱敏；真实付费模型和 Nginx/Docker 运行态必须按 `docs/real-rag.md` 与上面的独立环境清单复验。没有密钥的本机结果不能冒充模型准确率或真实部署。
