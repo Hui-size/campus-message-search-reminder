@@ -41,6 +41,8 @@ DEEPSEEK_MODEL=DeepSeek-V4.1-Flash
 
 ## 本机启动
 
+如果使用 MySQL 与 Compose 部署，可按 [MySQL 部署说明的可选真实 RAG 步骤](deployment-mysql.md#21-可选接入真实-rag) 设置 `RAG_MODE=real`、`INSTALL_RAG=1`、模型只读挂载和容器可访问的 `MILVUS_URI`。下面的命令是 SQLite 本机直连方式。
+
 先启动 Docker Desktop。若已有名为下列名称的 Milvus 容器，在根目录执行以下命令。使用其他实例时只需要确认地址可访问。
 
 ```powershell

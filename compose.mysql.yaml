@@ -29,6 +29,9 @@ services:
     build:
       context: .
       dockerfile: deploy/backend.Dockerfile
+      args:
+        # 仅 RAG_MODE=real 时设为 1；本地/规则模式不安装体积较大的模型依赖。
+        INSTALL_RAG: ${INSTALL_RAG:-0}
     restart: unless-stopped
     environment:
       APP_MODE: mysql
@@ -36,8 +39,25 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?set at least 32 random bytes}
       STORAGE_DIR: /data/storage
       TOKEN_TTL_SECONDS: ${TOKEN_TTL_SECONDS:-7200}
+      RAG_MODE: ${RAG_MODE:-mock}
+      MILVUS_URI: ${MILVUS_URI:-http://host.docker.internal:19530}
+      MILVUS_COLLECTION: ${MILVUS_COLLECTION:-msks_chunks_v1}
+      RERANKER_PATH: /models
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-2}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-2}
+      PARATERA_API_KEY: ${PARATERA_API_KEY:-}
+      PARATERA_BASE_URL: ${PARATERA_BASE_URL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
     volumes:
       - attachment-data:/data/storage
+      # mock 时指向空目录；启用真实 RAG 时把 RERANKER_DIR 指向已授权的 BGE 权重目录。
+      - type: bind
+        source: ${RERANKER_DIR:-./deploy/empty-models}
+        target: /models
+        read_only: true
+    extra_hosts:
+      - host.docker.internal:host-gateway
     depends_on:
       mysql:
         condition: service_healthy
