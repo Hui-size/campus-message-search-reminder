@@ -18,10 +18,55 @@ const context = await browser.newContext({
   acceptDownloads: true,
 });
 const page = await context.newPage();
-// Keep the calendar scenario stable across midnight and the deadlines ahead
-// of the server clock. Only the browser clock is fixed; timers still run.
-const year = new Date().getUTCFullYear() + 1;
-await page.clock.setFixedTime(new Date(`${year}-12-22T10:00:00+08:00`));
+// Freeze Date.now() at the real server clock while leaving timers running.
+// Every deadline is derived in Asia/Shanghai from that instant, so the test
+// remains valid on any calendar day without depending on 2026 fixtures.
+const now = new Date();
+await page.clock.setFixedTime(now);
+const clockParts = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+function partsOf(date) {
+  return Object.fromEntries(
+    clockParts
+      .formatToParts(date)
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, part.value]),
+  );
+}
+function dateAfter(days) {
+  const today = partsOf(now);
+  const date = new Date(
+    Date.UTC(
+      Number(today.year),
+      Number(today.month) - 1,
+      Number(today.day) + days,
+    ),
+  );
+  return [
+    date.getUTCFullYear(),
+    String(date.getUTCMonth() + 1).padStart(2, "0"),
+    String(date.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+const localStamp = (days, hour, minute = "00") =>
+  `${dateAfter(days)}T${hour}:${minute}`;
+const chineseDay = (days) => {
+  const date = dateAfter(days);
+  return `${Number(date.slice(5, 7))} 月 ${Number(date.slice(8, 10))} 日`;
+};
+const nearDue = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+const nearRemind = new Date(now.getTime() + 90 * 60 * 1000);
+const nearParts = partsOf(nearDue);
+const nearDueText = `${nearParts.year}-${nearParts.month}-${nearParts.day} ${nearParts.hour}:${nearParts.minute}`;
+const nearDate = `${nearParts.year}-${nearParts.month}-${nearParts.day}`;
+const todayCount = nearDate === dateAfter(0) ? 1 : 0;
 page.setDefaultTimeout(10_000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -63,7 +108,7 @@ try {
               assignee: "蓝组",
               location: "学习通",
               evidence_ids: [request.msg_ids[0]],
-              due_at: `${year}-12-25T17:00:00+08:00`,
+              due_at: `${localStamp(1, "17")}:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "请核对任务归属并选择提醒时间",
@@ -73,7 +118,7 @@ try {
               assignee: "红组",
               location: "",
               evidence_ids: [request.msg_ids[1]],
-              due_at: `${year}-12-26T12:00:00+08:00`,
+              due_at: `${localStamp(2, "12")}:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "请核对任务归属并选择提醒时间",
@@ -85,7 +130,7 @@ try {
               assignee: "红组",
               location: "",
               evidence_ids: [request.msg_ids[1]],
-              due_at: `${year}-12-30T12:00:00+08:00`,
+              due_at: `${localStamp(4, "12")}:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "检测到改期通知，请选择要更新的旧待办并核对",
@@ -95,7 +140,7 @@ try {
               assignee: "蓝组",
               location: "学习通",
               evidence_ids: [request.msg_ids[0]],
-              due_at: `${year}-12-25T17:00:00+08:00`,
+              due_at: `${localStamp(1, "17")}:00+08:00`,
               remind_at: null,
               needs_review: true,
               reason: "请核对任务归属并选择提醒时间",
@@ -157,7 +202,7 @@ try {
   await page
     .locator("textarea")
     .fill(
-      `${year}-12-21 10:00 | 张老师 | 蓝组请在 12 月 25 日 17:00 前提交项目报告到学习通。\n${year}-12-21 10:10 | 李老师 | 红组请在 12 月 26 日 12:00 前报名答辩。`,
+      `${dateAfter(-2)} 10:00 | 张老师 | 蓝组请在 ${chineseDay(1)} 17:00 前提交项目报告到学习通。\n${dateAfter(-2)} 10:10 | 李老师 | 红组请在 ${chineseDay(2)} 12:00 前报名答辩。`,
     );
   await click("导入文本");
   await page.getByText("已可用", { exact: true }).waitFor();
@@ -170,11 +215,17 @@ try {
   assert.equal(await page.locator(".suggestion-card").count(), 2);
   const firstCard = page.locator(".suggestion-card").nth(0);
   const secondCard = page.locator(".suggestion-card").nth(1);
-  await firstCard.getByText(`${year}-12-25 17:00`).waitFor();
-  await secondCard.getByText(`${year}-12-26 12:00`).waitFor();
-  assert.match(await firstCard.textContent(), /蓝组请在 12 月 25 日/);
+  await firstCard.getByText(`${dateAfter(1)} 17:00`).waitFor();
+  await secondCard.getByText(`${dateAfter(2)} 12:00`).waitFor();
+  assert.match(
+    await firstCard.textContent(),
+    new RegExp(`蓝组请在 ${chineseDay(1)}`),
+  );
   assert.doesNotMatch(await firstCard.textContent(), /红组请在/);
-  assert.match(await secondCard.textContent(), /红组请在 12 月 26 日/);
+  assert.match(
+    await secondCard.textContent(),
+    new RegExp(`红组请在 ${chineseDay(2)}`),
+  );
   await capture(page, {
     path: evidenceDir + "multi-suggestions-desktop.png",
     fullPage: true,
@@ -194,11 +245,11 @@ try {
   await dialog.waitFor();
   const dueInput = dialog.getByLabel("截止时间");
   const remindInput = dialog.getByLabel("提醒时间");
-  assert.equal(await dueInput.inputValue(), `${year}-12-26T12:00`);
+  assert.equal(await dueInput.inputValue(), localStamp(2, "12"));
   assert.equal(await remindInput.inputValue(), "");
   const createButton = dialog.getByRole("button", { name: "确认创建" });
   assert.equal(await createButton.isDisabled(), true);
-  await remindInput.fill(`${year}-12-26T11:00`);
+  await remindInput.fill(localStamp(2, "11"));
   assert.equal(await createButton.isDisabled(), false);
   await createButton.click();
   await page.getByText("响应丢失模拟", { exact: true }).waitFor();
@@ -241,18 +292,18 @@ try {
     .locator(".el-dialog")
     .filter({ hasText: "核对新旧差异" });
   await editDialog.waitFor();
-  await editDialog.getByLabel("截止时间").fill(`${year}-12-28T18:00`);
-  await editDialog.getByLabel("提醒时间").fill(`${year}-12-28T17:00`);
+  await editDialog.getByLabel("截止时间").fill(localStamp(3, "18"));
+  await editDialog.getByLabel("提醒时间").fill(localStamp(3, "17"));
   await editDialog
     .getByRole("heading", { name: "新旧差异", exact: true })
     .waitFor();
   assert.match(
     await editDialog.textContent(),
-    new RegExp(`${year}-12-26 12:00`),
+    new RegExp(`${dateAfter(2)} 12:00`),
   );
   assert.match(
     await editDialog.textContent(),
-    new RegExp(`${year}-12-28 18:00`),
+    new RegExp(`${dateAfter(3)} 18:00`),
   );
   const concurrent = await api("/reminders/" + reminderId, "PATCH", {
     version: target.version,
@@ -284,7 +335,7 @@ try {
   assert.equal(afterConflict[0].version, 3);
   assert.equal(
     Date.parse(afterConflict[0].due_at),
-    Date.parse(`${year}-12-28T18:00:00+08:00`),
+    Date.parse(`${localStamp(3, "18")}:00+08:00`),
   );
 
   await page.locator(".nav-link").filter({ hasText: "消息中心" }).click();
@@ -308,8 +359,8 @@ try {
     .getByRole("heading", { name: "新旧差异", exact: true })
     .waitFor();
   const rescheduleText = await rescheduleDialog.textContent();
-  assert.match(rescheduleText, new RegExp(`${year}-12-28 18:00`));
-  assert.match(rescheduleText, new RegExp(`${year}-12-30 12:00`));
+  assert.match(rescheduleText, new RegExp(`${dateAfter(3)} 18:00`));
+  assert.match(rescheduleText, new RegExp(`${dateAfter(4)} 12:00`));
   assert.match(rescheduleText, /确认后 PATCH 同一条待办/);
   await capture(rescheduleDialog, {
     path: evidenceDir + "reschedule-diff-desktop.png",
@@ -321,7 +372,7 @@ try {
   assert.equal(target.version, 4);
   assert.equal(
     Date.parse(target.due_at),
-    Date.parse(`${year}-12-30T12:00:00+08:00`),
+    Date.parse(`${localStamp(4, "12")}:00+08:00`),
   );
   assert.equal(
     reminderWrites.filter((item) => item.method === "POST").length,
@@ -353,17 +404,26 @@ try {
     location: "学习通",
     evidence_ids: [chatRows[1].msg_id],
     request_id: crypto.randomUUID(),
-    due_at: `${year}-12-22T23:00:00+08:00`,
-    remind_at: `${year}-12-22T22:00:00+08:00`,
+    due_at: nearDue.toISOString(),
+    remind_at: nearRemind.toISOString(),
   });
   assert.equal(near.status, 201);
   await page.getByLabel("刷新", { exact: true }).click();
   await page.getByText("今晚提交材料", { exact: true }).waitFor();
   await page.getByLabel("全部（2）", { exact: true }).click();
-  await page.getByLabel("今日（1）", { exact: true }).click();
-  assert.equal(await page.locator(".inbox article").count(), 1);
+  await page.getByLabel(`今日（${todayCount}）`, { exact: true }).click();
+  assert.equal(await page.locator(".task-row").count(), todayCount);
   await page.getByLabel("临近（24 小时）（1）", { exact: true }).click();
   assert.equal(await page.locator(".inbox article").count(), 1);
+  const nearTime = page.locator(".task-row time");
+  assert.match(
+    await nearTime.getAttribute("title"),
+    new RegExp("截止 " + nearDueText),
+  );
+  assert.equal(
+    await nearTime.innerText(),
+    `${Number(nearParts.month)}月${Number(nearParts.day)}日 ${nearParts.hour}:${nearParts.minute}`,
+  );
   await page.getByLabel("逾期（0）", { exact: true }).click();
   await page.getByText("当前筛选下没有待办").waitFor();
   await page.getByLabel("已完成（0）", { exact: true }).click();
@@ -393,20 +453,23 @@ try {
   await click("新建报告");
   const reportSource = page.getByLabel("报告来源");
   await reportSource.selectOption({ index: 1 });
-  await page.getByLabel("报告开始时间").fill(`${year}-12-21T10:05`);
-  await page.getByLabel("报告结束时间").fill(`${year}-12-21T10:00`);
+  await page.getByLabel("报告开始时间").fill(localStamp(-2, "10", "05"));
+  await page.getByLabel("报告结束时间").fill(localStamp(-2, "10"));
   assert.equal(
     await page.getByRole("button", { name: "生成会话摘要" }).isDisabled(),
     true,
   );
   await page.getByText("结束时间必须晚于开始时间。").waitFor();
-  await page.getByLabel("报告结束时间").fill(`${year}-12-22T00:00`);
+  await page.getByLabel("报告结束时间").fill(localStamp(-1, "00"));
   await click("生成会话摘要");
   const chatAnalysis = page.locator(".analysis-result").filter({
     hasText: "聊天摘要",
   });
   await chatAnalysis.waitFor();
-  assert.match(await chatAnalysis.textContent(), /红组请在 12 月 26 日/);
+  assert.match(
+    await chatAnalysis.textContent(),
+    new RegExp(`红组请在 ${chineseDay(2)}`),
+  );
   assert.doesNotMatch(await chatAnalysis.textContent(), /蓝组请在/);
   await page.getByPlaceholder("输入报告主题").fill("报名答辩");
   await click("生成报告");
@@ -419,7 +482,9 @@ try {
     .filter({ hasText: "报名答辩" });
   assert.match(
     await report.textContent(),
-    new RegExp(`聊天会话：课程群 · ${year}-12-21 10:05 至 ${year}-12-22 00:00`),
+    new RegExp(
+      `聊天会话：课程群 · ${dateAfter(-2)} 10:05 至 ${dateAfter(-1)} 00:00`,
+    ),
   );
   await page.getByRole("button", { name: "专注阅读" }).click();
   assert.equal(await page.locator(".report-list").count(), 0);
@@ -441,7 +506,7 @@ try {
   await report.locator(".citation").first().click();
   await page
     .locator(".focus")
-    .getByText(/红组请在 12 月 26 日/)
+    .getByText(new RegExp(`红组请在 ${chineseDay(2)}`))
     .waitFor();
   await page.keyboard.press("Escape");
   const downloadPromise = page.waitForEvent("download");
