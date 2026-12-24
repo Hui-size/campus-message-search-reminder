@@ -5,11 +5,13 @@ import {
   onMounted,
   onBeforeUnmount,
   watch,
+  defineAsyncComponent,
 } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ApiError, api, notify, type Model } from "../api";
 import {
   displayTime,
+  type Source,
   type ChatRow,
   type Reminder,
   type Suggestion,
@@ -31,8 +33,18 @@ import {
 } from "../domain/tasks";
 import MessageCenter from "./MessageCenter.vue";
 
-const props = defineProps<{ kb: string; tab: string }>();
-const emit = defineEmits<{ changed: []; tasks: [] }>();
+const TaskList = defineAsyncComponent(
+  () => import("../components/TaskList.vue"),
+);
+const props = defineProps<{ kb: string; tab: string; groups: Source[] }>();
+const emit = defineEmits<{
+  changed: [];
+  tasks: [];
+  sync: [string];
+  messages: [];
+  reminders: [Reminder[]];
+  count: [number];
+}>();
 
 type ReminderFilter = "all" | "today" | "near" | "overdue" | "completed";
 interface Conflict {
@@ -65,12 +77,14 @@ const filterOptions: { value: ReminderFilter; label: string }[] = [
 ];
 const due = computed(() =>
   items.value.filter(
-    (task) =>
-      task.status === "pending" && task.is_due && !task.read_at,
+    (task) => task.status === "pending" && task.is_due && !task.read_at,
   ),
 );
+const manual = ref<TaskDraft>();
 const activeDraft = computed(() =>
-  queue.value.find((draft) => draft.key === activeKey.value),
+  manual.value?.key === activeKey.value
+    ? manual.value
+    : queue.value.find((draft) => draft.key === activeKey.value),
 );
 const targetOptions = computed(() =>
   items.value.filter((task) => task.status === "pending"),
@@ -85,14 +99,10 @@ const scheduleWarnings = computed(() =>
   ),
 );
 const differences = computed<FieldDiff[]>(() =>
-  baseSnapshot.value
-    ? diffReminder(baseSnapshot.value, form.value)
-    : [],
+  baseSnapshot.value ? diffReminder(baseSnapshot.value, form.value) : [],
 );
 const conflictDifferences = computed<FieldDiff[]>(() =>
-  conflict.value?.latest
-    ? diffReminder(conflict.value.latest, form.value)
-    : [],
+  conflict.value?.latest ? diffReminder(conflict.value.latest, form.value) : [],
 );
 const previewDifferences = computed(() =>
   conflict.value ? conflictDifferences.value : differences.value,
@@ -103,49 +113,95 @@ const canSubmit = computed(
     !conflict.value &&
     validation.value.errors.length === 0 &&
     (baseSnapshot.value
-      ? baseSnapshot.value.status === "pending" &&
-        differences.value.length > 0
+      ? baseSnapshot.value.status === "pending" && differences.value.length > 0
       : !activeDraft.value?.missingEvidenceIds.length),
 );
-const filteredItems = computed(() => {
-  const current = now.value;
-  const today = displayTime(new Date(current)).slice(0, 10);
-  return items.value.filter((task) => {
-    if (filter.value === "all") return true;
-    if (filter.value === "completed") return task.status === "completed";
-    if (task.status !== "pending") return false;
-    if (filter.value === "today")
-      return displayTime(task.due_at).startsWith(today);
-    if (filter.value === "overdue") return task.overdue;
-    const remaining = Date.parse(task.due_at) - current;
-    return (
-      task.status === "pending" &&
-      !task.overdue &&
-      remaining >= 0 &&
-      remaining <= 24 * 60 * 60 * 1000
-    );
-  });
-});
-
 function blankForm(): TaskForm {
   return { title: "", assignee: "", location: "", due: "", remind: "" };
 }
-function filterCount(value: ReminderFilter) {
-  if (value === "all") return items.value.length;
-  if (value === "completed")
-    return items.value.filter((task) => task.status === "completed").length;
-  const today = displayTime(new Date(now.value)).slice(0, 10);
-  const current = now.value;
-  return items.value.filter((task) => {
-    if (task.status !== "pending") return false;
-    if (value === "today")
-      return displayTime(task.due_at).startsWith(today);
-    if (value === "overdue") return task.overdue;
-    const remaining = Date.parse(task.due_at) - current;
-    return !task.overdue && remaining >= 0 && remaining <= 86_400_000;
-  }).length;
+const loading = ref(true),
+  failed = ref(false);
+const byFilter = computed(() => {
+  const current = now.value,
+    today = displayTime(new Date(current)).slice(0, 10);
+  const pending = items.value.filter((t) => t.status === "pending");
+  return {
+    all: items.value,
+    today: pending.filter((t) => displayTime(t.due_at).startsWith(today)),
+    completed: items.value.filter((t) => t.status === "completed"),
+    overdue: pending.filter((t) => t.overdue),
+    near: pending.filter((t) => {
+      const left = Date.parse(t.due_at) - current;
+      return !t.overdue && left >= 0 && left <= 86_400_000;
+    }),
+  };
+});
+const picker = ref(false),
+  sourceId = ref(""),
+  keyword = ref(""),
+  records = ref<ChatRow[]>([]),
+  fetching = ref(false),
+  recordFailed = ref(false);
+const matches = computed(() =>
+  records.value.filter((r) =>
+    (r.sender + r.body).includes(keyword.value.trim()),
+  ),
+);
+const detailId = ref("");
+const detail = computed(() =>
+  items.value.find((t) => t.reminder_id === detailId.value),
+);
+function showTask(t: Reminder) {
+  detailId.value = t.reminder_id;
 }
-
+let request = 0;
+async function fetchRecords() {
+  const id = ++request;
+  records.value = [];
+  recordFailed.value = false;
+  if (!sourceId.value) return;
+  fetching.value = true;
+  try {
+    const data = await api<ChatRow[]>(
+      "/chat-messages?kb_id=" + props.kb + "&source_id=" + sourceId.value,
+    );
+    if (alive && id === request) records.value = data;
+  } catch (e) {
+    if (alive && id === request) {
+      recordFailed.value = true;
+      notify(e);
+    }
+  } finally {
+    if (id === request) fetching.value = false;
+  }
+}
+function newTask() {
+  sourceId.value =
+    props.groups.find((g) => g.source_id === activeSource.value)?.source_id ||
+    props.groups[0]?.source_id ||
+    "";
+  keyword.value = "";
+  picker.value = true;
+  void fetchRecords();
+}
+function choose(row: ChatRow) {
+  picker.value = false;
+  manual.value = createTaskDraft(
+    {
+      title: "",
+      assignee: "",
+      location: "",
+      due_at: null,
+      remind_at: null,
+      evidence_ids: [row.msg_id],
+      reason: "已关联原消息，请填写任务信息",
+      needs_review: true,
+    },
+    [row],
+  );
+  openDraft(manual.value);
+}
+defineExpose({ load, newTask, showTask });
 let alive = true,
   serial = 0,
   loadAbort: AbortController | undefined,
@@ -167,6 +223,10 @@ async function load() {
     );
     if (!alive || id !== serial || kb !== props.kb) return;
     items.value = result;
+    loading.value = false;
+    failed.value = false;
+    emit("reminders", result);
+    emit("sync", "已同步");
     now.value = Date.now();
     for (const task of result) {
       if (task.status !== "pending" || !task.is_due || task.read_at) continue;
@@ -176,7 +236,12 @@ async function load() {
       ElMessage.warning((task.overdue ? "已逾期 · " : "提醒 · ") + task.title);
     }
   } catch (error) {
-    if (alive && id === serial && !isAbortError(error)) notify(error);
+    if (alive && id === serial && !isAbortError(error)) {
+      loading.value = false;
+      failed.value = true;
+      emit("sync", "同步失败");
+      notify(error);
+    }
   }
 }
 
@@ -284,6 +349,7 @@ function edit(item: Reminder) {
   open.value = true;
 }
 function dialogClosed() {
+  if (activeDraft.value === manual.value) manual.value = undefined;
   saveDraftState();
   conflict.value = undefined;
   baseSnapshot.value = undefined;
@@ -301,8 +367,7 @@ function chooseTarget() {
     return;
   }
   const target = items.value.find(
-    (task) =>
-      task.reminder_id === draft.targetId && task.status === "pending",
+    (task) => task.reminder_id === draft.targetId && task.status === "pending",
   );
   if (!target) {
     draft.targetId = "";
@@ -407,7 +472,8 @@ async function save() {
         "PATCH",
         patch as Model["ReminderPatch"],
       );
-      if (draft) queue.value = queue.value.filter((item) => item.key !== draft.key);
+      if (draft)
+        queue.value = queue.value.filter((item) => item.key !== draft.key);
       ElMessage.success(
         draft && queue.value.length
           ? "已更新同一条待办，其他建议仍可继续核对"
@@ -415,17 +481,13 @@ async function save() {
       );
     } else {
       if (!draft) throw Error("未找到待核对的建议");
-      await api(
-        "/reminders",
-        "POST",
-        {
-          ...fields,
-          kb_id: props.kb,
-          request_id: draft.requestId,
-          evidence_ids: draft.suggestion.evidence_ids,
-          confirm_past: confirmPast,
-        } satisfies Model["ReminderInput"],
-      );
+      await api("/reminders", "POST", {
+        ...fields,
+        kb_id: props.kb,
+        request_id: draft.requestId,
+        evidence_ids: draft.suggestion.evidence_ids,
+        confirm_past: confirmPast,
+      } satisfies Model["ReminderInput"]);
       queue.value = queue.value.filter((item) => item.key !== draft.key);
       ElMessage.success(
         queue.value.length
@@ -435,6 +497,7 @@ async function save() {
     }
     activeKey.value = "";
     open.value = false;
+    filter.value = "all";
     emit("tasks");
   } catch (error) {
     if (await noteConflict(error)) return;
@@ -452,159 +515,213 @@ async function save() {
     <MessageCenter
       v-if="tab === '消息中心'"
       v-model:source="activeSource"
+      @count="(v) => emit('count', v)"
       :kb="kb"
       @changed="emit('changed')"
       @review="review"
-    />
-    <section v-if="tab === '消息中心' && queue.length" class="suggestion-queue">
-      <div class="row queue-title">
-        <div>
-          <h3>待核对建议（{{ queue.length }}）</h3>
-          <p>每条独立核对、忽略或确认。模型给出的时间已换算为北京时间，空值必须人工补填。</p>
-        </div>
-      </div>
-      <article
-        v-for="(draft, index) in queue"
-        :key="draft.key"
-        class="suggestion-card"
-        :data-suggestion-index="index + 1"
+      :draft-count="queue.length"
+    >
+      <section
+        v-if="tab === '消息中心' && queue.length"
+        class="suggestion-queue"
       >
-        <div class="suggestion-heading">
-          <span class="suggestion-number">{{ index + 1 }}</span>
+        <div class="row queue-title">
           <div>
-            <strong>{{ draft.suggestion.title }}</strong>
-            <p v-if="draft.suggestion.assignee || draft.suggestion.location">
-              {{ [draft.suggestion.assignee, draft.suggestion.location].filter(Boolean).join(" · ") }}
+            <h3>待核对建议（{{ queue.length }}）</h3>
+            <p>
+              每条独立核对、忽略或确认。模型给出的时间已换算为北京时间，空值必须人工补填。
             </p>
           </div>
-          <el-tag v-if="draft.suggestion.needs_review" type="warning"
-            >需人工核对</el-tag
-          >
         </div>
-        <div class="model-times">
-          <span>
-            建议截止：
-            <time v-if="draft.suggestion.due_at" :datetime="draft.suggestion.due_at">{{
-              displayTime(draft.suggestion.due_at)
-            }}</time>
-            <b v-else>未提供，需补填</b>
-          </span>
-          <span>
-            建议提醒：
-            <time v-if="draft.suggestion.remind_at" :datetime="draft.suggestion.remind_at">{{
-              displayTime(draft.suggestion.remind_at)
-            }}</time>
-            <b v-else>未提供，需补填</b>
-          </span>
-        </div>
-        <p class="reason">{{ draft.suggestion.reason }}</p>
-        <p v-if="draft.missingEvidenceIds.length" class="error-text">
-          有 {{ draft.missingEvidenceIds.length }} 个证据 ID 不在本次返回的消息中，确认前请重新提取。
-        </p>
-        <div class="matched-evidence">
-          <small>匹配证据（{{ draft.evidence.length }}）</small>
-          <div v-for="row in draft.evidence" :key="row.msg_id">
-            <b>{{ row.sender }} · {{ displayTime(row.sent_at) }}</b>
-            <pre>{{ row.body }}</pre>
+        <article
+          v-for="(draft, index) in queue"
+          :key="draft.key"
+          class="suggestion-card"
+          :data-suggestion-index="index + 1"
+        >
+          <div class="suggestion-heading">
+            <span class="suggestion-number">{{ index + 1 }}</span>
+            <div>
+              <strong>{{ draft.suggestion.title }}</strong>
+              <p v-if="draft.suggestion.assignee || draft.suggestion.location">
+                {{
+                  [draft.suggestion.assignee, draft.suggestion.location]
+                    .filter(Boolean)
+                    .join(" · ")
+                }}
+              </p>
+            </div>
+            <el-tag v-if="draft.suggestion.needs_review" type="warning"
+              >需人工核对</el-tag
+            >
           </div>
-        </div>
-        <div class="row card-actions">
-          <el-button :disabled="busy" @click="ignoreDraft(draft)"
-            >忽略此条</el-button
-          >
-          <el-button type="primary" :disabled="busy" @click="openDraft(draft)"
-            >核对并处理</el-button
-          >
-        </div>
-      </article>
-    </section>
+          <div class="model-times">
+            <span>
+              建议截止：
+              <time
+                v-if="draft.suggestion.due_at"
+                :datetime="draft.suggestion.due_at"
+                >{{ displayTime(draft.suggestion.due_at) }}</time
+              >
+              <b v-else>未提供，需补填</b>
+            </span>
+            <span>
+              建议提醒：
+              <time
+                v-if="draft.suggestion.remind_at"
+                :datetime="draft.suggestion.remind_at"
+                >{{ displayTime(draft.suggestion.remind_at) }}</time
+              >
+              <b v-else>未提供，需补填</b>
+            </span>
+          </div>
+          <p class="reason">{{ draft.suggestion.reason }}</p>
+          <p v-if="draft.missingEvidenceIds.length" class="error-text">
+            有 {{ draft.missingEvidenceIds.length }} 个证据 ID
+            不在本次返回的消息中，确认前请重新提取。
+          </p>
+          <div class="matched-evidence">
+            <small>匹配证据（{{ draft.evidence.length }}）</small>
+            <div v-for="row in draft.evidence" :key="row.msg_id">
+              <b>{{ row.sender }} · {{ displayTime(row.sent_at) }}</b>
+              <pre>{{ row.body }}</pre>
+            </div>
+          </div>
+          <div class="row card-actions">
+            <el-button :disabled="busy" @click="ignoreDraft(draft)"
+              >忽略此条</el-button
+            >
+            <el-button type="primary" :disabled="busy" @click="openDraft(draft)"
+              >核对并处理</el-button
+            >
+          </div>
+        </article>
+      </section>
+    </MessageCenter>
     <template v-if="tab === '待办'">
-      <div class="row">
-        <h3>待办清单</h3>
-        <el-button text :disabled="busy" @click="load">刷新</el-button>
+      <div class="task-tabs" aria-label="待办筛选">
+        <button
+          v-for="o in filterOptions"
+          :key="o.value"
+          class="plain"
+          :aria-pressed="filter === o.value"
+          :title="o.label"
+          :aria-label="o.label + '（' + byFilter[o.value].length + '）'"
+          @click="filter = o.value"
+        >
+          {{ o.value === "near" ? "临近" : o.label }}
+          {{ byFilter[o.value].length }}
+        </button>
       </div>
-      <p>
-        按北京时间显示；临近指尚未逾期且在未来 24 小时内截止。页面打开时每 60
-        秒补查，返回页面时立即补查。
-      </p>
-      <el-radio-group v-model="filter" class="task-filters" aria-label="待办筛选">
-        <el-radio-button
-          v-for="option in filterOptions"
-          :key="option.value"
-          :value="option.value"
-          >{{ option.label }}（{{ filterCount(option.value) }}）</el-radio-button
-        >
-      </el-radio-group>
-      <p v-if="!items.length">
-        暂无待办。在消息中心选择通知，提取并核对后会出现在这里。
-      </p>
-      <p v-else-if="!filteredItems.length" class="empty-filter">
-        当前筛选下没有待办，请切换分类查看。
-      </p>
-      <article v-for="task in filteredItems" :key="task.reminder_id">
-        <el-tag
-          :type="
-            task.overdue
-              ? 'danger'
-              : task.status === 'pending' && task.is_due
-                ? 'warning'
-                : task.status === 'completed'
-                  ? 'success'
-                  : 'info'
+      <TaskList
+        :items="byFilter[filter]"
+        :all="items"
+        :filter="filter"
+        :busy="busy"
+        :loading="loading"
+        :failed="failed"
+        @retry="load"
+        @detail="showTask"
+        @edit="edit"
+        @update="
+          (t, v) =>
+            run(() => change(t, v === 'read' ? { read: true } : { status: v }))
+        "
+      />
+    </template>
+    <el-dialog v-model="picker" title="新建待办 · 选择原消息" width="540px">
+      <select
+        v-if="groups.length"
+        v-model="sourceId"
+        aria-label="选择消息来源"
+        @change="fetchRecords"
+      >
+        <option v-for="g in groups" :key="g.source_id" :value="g.source_id">
+          {{ g.name }}
+        </option>
+      </select>
+      <input
+        v-if="groups.length"
+        class="query"
+        v-model="keyword"
+        placeholder="搜索发送人或消息内容"
+      />
+      <p v-if="fetching">正在加载消息…</p>
+      <button v-else-if="recordFailed" class="plain tool" @click="fetchRecords">
+        重试
+      </button>
+      <div v-else-if="!records.length">
+        <p>待办需要关联原消息，请先导入聊天记录。</p>
+        <button
+          class="primary-action"
+          @click="
+            picker = false;
+            emit('messages');
           "
-          >{{
-            task.status === "pending" && task.overdue
-              ? "已逾期"
-              : task.status === "pending" && task.is_due
-                ? "已到提醒"
-                : labels[task.status]
-          }}</el-tag
         >
-        <strong> {{ task.title }}</strong>
-        <p v-if="task.assignee || task.location">
-          {{ [task.assignee, task.location].filter(Boolean).join(" · ") }}
+          前往消息中心
+        </button>
+      </div>
+      <div v-else class="search-results">
+        <p v-if="!matches.length">没有匹配的消息</p>
+        <button
+          class="plain"
+          v-for="r in matches"
+          :key="r.msg_id"
+          @click="choose(r)"
+        >
+          <span class="cut">{{ r.sender }} · {{ r.body }}</span
+          ><span>{{ displayTime(r.sent_at) }}</span>
+        </button>
+      </div>
+    </el-dialog>
+    <el-dialog
+      :model-value="!!detail"
+      @close="detailId = ''"
+      title="待办详情"
+      width="470px"
+    >
+      <template v-if="detail"
+        ><strong>{{ detail.title }}</strong>
+        <p>
+          {{ [detail.assignee, detail.location].filter(Boolean).join(" · ") }}
         </p>
         <p>
-          截止 {{ displayTime(task.due_at) }}　提醒
-          {{ displayTime(task.remind_at) }}
-          {{ task.read_at ? "（已读）不等于完成" : "" }}　版本
-          {{ task.version }}
+          {{
+            detail.status === "pending" && detail.overdue
+              ? "已逾期"
+              : labels[detail.status]
+          }}
+          · 版本 {{ detail.version }}
+          {{ detail.read_at ? "（已读）不等于完成" : "" }}
         </p>
-        <p v-if="task.source_missing" class="error-text">
+        <p>
+          截止 {{ displayTime(detail.due_at) }}<br />提醒
+          {{ displayTime(detail.remind_at) }} （北京时间）
+        </p>
+        <p v-if="detail.source_missing" class="error-text">
           来源已删除，请重新核实任务。
         </p>
-        <div v-if="task.status === 'pending'" class="row">
-          <el-button
-            v-if="task.is_due && !task.read_at"
-            :disabled="busy"
-            @click="run(() => change(task, { read: true }))"
-            >标为已读</el-button
-          >
-          <el-button :disabled="busy" @click="edit(task)"
-            >改期 / 编辑</el-button
-          >
-          <el-button
-            type="primary"
-            :disabled="busy"
-            @click="run(() => change(task, { status: 'completed' }))"
-            >完成</el-button
-          >
-          <el-button
-            text
-            :disabled="busy"
-            @click="run(() => change(task, { status: 'cancelled' }))"
-            >取消待办</el-button
-          >
-        </div>
-      </article>
-    </template>
-
+        <button
+          v-if="detail.status === 'pending'"
+          class="primary-action"
+          @click="
+            edit(detail);
+            detailId = '';
+          "
+        >
+          改期 / 编辑
+        </button></template
+      ></el-dialog
+    >
     <el-dialog
       v-model="open"
       :title="
         baseSnapshot
           ? '核对新旧差异（更新同一条待办）'
-          : '核对待办建议'
+          : activeDraft && activeDraft === manual
+            ? '新建待办'
+            : '核对待办建议'
       "
       width="min(680px, 94vw)"
       :show-close="!busy"
@@ -618,10 +735,7 @@ async function save() {
         >
         {{ activeDraft.suggestion.reason }}
       </p>
-      <div
-        v-if="activeDraft?.evidence.length"
-        class="panel evidence"
-      >
+      <div v-if="activeDraft?.evidence.length" class="panel evidence">
         <div v-for="row in activeDraft.evidence" :key="row.msg_id">
           <b>{{ row.sender }} · {{ displayTime(row.sent_at) }}</b>
           <pre>{{ row.body }}</pre>
@@ -649,11 +763,14 @@ async function save() {
         </select>
       </label>
       <p v-if="activeDraft && !baseSnapshot" class="target-hint">
-        若这是改期通知，可在上方明确选择要更新的旧待办；确认后保留同一 ID 和确认记录。
+        若这是改期通知，可在上方明确选择要更新的旧待办；确认后保留同一 ID
+        和确认记录。
       </p>
 
       <div v-if="scheduleWarnings.length" class="conflict-panel" role="status">
-        <p v-for="(warning, index) in scheduleWarnings" :key="index">{{ warning }}</p>
+        <p v-for="(warning, index) in scheduleWarnings" :key="index">
+          {{ warning }}
+        </p>
       </div>
       <div v-if="conflict" class="conflict-panel" role="alert">
         <strong>{{
@@ -667,7 +784,9 @@ async function save() {
           {{ labels[conflict.latest.status] }}
         </p>
         <el-button
-          v-if="conflict.kind === 'version' && conflict.latest?.status === 'pending'"
+          v-if="
+            conflict.kind === 'version' && conflict.latest?.status === 'pending'
+          "
           type="warning"
           :disabled="busy"
           @click="useLatestVersion"
@@ -706,17 +825,20 @@ async function save() {
         <dl v-if="previewDifferences.length">
           <template v-for="item in previewDifferences" :key="item.field">
             <dt>{{ item.label }}</dt>
-            <dd>{{ item.before }} → <b>{{ item.after }}</b></dd>
+            <dd>
+              {{ item.before }} → <b>{{ item.after }}</b>
+            </dd>
           </template>
         </dl>
-        <small>确认后 PATCH 同一条待办：{{ baseSnapshot.title }}（ID 不变，版本递增）</small>
+        <small
+          >确认后 PATCH 同一条待办：{{ baseSnapshot.title }}（ID
+          不变，版本递增）</small
+        >
       </div>
 
       <label>任务标题<el-input v-model="form.title" maxlength="200" /></label>
       <div class="row form-row">
-        <label
-          >负责人<el-input v-model="form.assignee" maxlength="80"
-        /></label>
+        <label>负责人<el-input v-model="form.assignee" maxlength="80" /></label>
         <label
           >地点或提交渠道<el-input v-model="form.location" maxlength="200"
         /></label>
@@ -724,11 +846,19 @@ async function save() {
       <div class="row form-row">
         <label>
           截止时间（北京时间）
-          <input type="datetime-local" v-model="form.due" aria-label="截止时间" />
+          <input
+            type="datetime-local"
+            v-model="form.due"
+            aria-label="截止时间"
+          />
         </label>
         <label>
           提醒时间（北京时间）
-          <input type="datetime-local" v-model="form.remind" aria-label="提醒时间" />
+          <input
+            type="datetime-local"
+            v-model="form.remind"
+            aria-label="提醒时间"
+          />
         </label>
       </div>
       <ul v-if="validation.errors.length" class="form-errors" role="alert">
@@ -736,15 +866,18 @@ async function save() {
           {{ message }}
         </li>
       </ul>
-      <p v-if="baseSnapshot && !validation.errors.length && !differences.length" class="target-hint">
+      <p
+        v-if="baseSnapshot && !validation.errors.length && !differences.length"
+        class="target-hint"
+      >
         没有可提交的差异；修改内容后按钮才会启用。
       </p>
       <template #footer>
-        <el-button :disabled="busy" @click="open = false"
-          >{{ activeDraft ? "稍后核对" : "取消" }}</el-button
-        >
+        <el-button :disabled="busy" @click="open = false">{{
+          activeDraft && activeDraft !== manual ? "稍后核对" : "取消"
+        }}</el-button>
         <el-button
-          v-if="activeDraft"
+          v-if="activeDraft && activeDraft !== manual"
           type="danger"
           plain
           :disabled="busy"
@@ -778,8 +911,8 @@ async function save() {
 }
 .inbox .panel {
   padding: 14px 16px;
-  background: #edf7f4;
-  border-radius: 10px;
+  background: var(--soft);
+  border-radius: var(--radius);
   margin: 14px 0;
 }
 .inbox .evidence {
@@ -789,7 +922,7 @@ async function save() {
 .inbox select,
 .inbox input[type="date"],
 .inbox input[type="datetime-local"] {
-  border: 1px solid #cdded9;
+  border: 1px solid var(--line);
   color: inherit;
   border-radius: 6px;
   padding: 7px;
@@ -825,10 +958,10 @@ async function save() {
   justify-content: space-between;
 }
 .suggestion-card {
-  border: 1px solid #cfe2dc !important;
+  border: 1px solid var(--line) !important;
   border-radius: 12px;
   padding: 18px !important;
-  background: #fbfffd;
+  background: white;
 }
 .suggestion-heading {
   display: flex;
@@ -846,7 +979,7 @@ async function save() {
   height: 28px;
   flex: 0 0 28px;
   border-radius: 50%;
-  background: #11685e;
+  background: var(--dark);
   color: white;
   font-weight: 700;
 }
@@ -855,7 +988,7 @@ async function save() {
   flex-wrap: wrap;
   gap: 8px 18px;
   margin: 12px 0;
-  color: #1d5149;
+  color: var(--ink);
   font-size: 14px;
 }
 .model-times b {
@@ -865,7 +998,7 @@ async function save() {
   margin: 8px 0;
 }
 .matched-evidence {
-  border-left: 3px solid #b8d8cf;
+  border-left: 3px solid var(--line);
   padding-left: 12px;
   margin: 12px 0;
 }
@@ -878,15 +1011,6 @@ async function save() {
 .card-actions {
   justify-content: flex-end;
   margin-bottom: 0 !important;
-}
-.task-filters {
-  margin: 14px 0;
-}
-.task-filters .el-radio-button {
-  margin-bottom: 6px;
-}
-.empty-filter {
-  padding: 18px 0;
 }
 .dialog-reason {
   display: flex;
@@ -914,9 +1038,9 @@ async function save() {
 .change-preview {
   margin: 14px 0;
   padding: 14px 16px;
-  border: 1px solid #c9ded8;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f5fbf9;
+  background: var(--soft);
 }
 .change-preview h4 {
   margin: 0 0 8px;
@@ -929,7 +1053,7 @@ async function save() {
   font-size: 14px;
 }
 .change-preview dt {
-  color: #59716b;
+  color: var(--muted);
 }
 .change-preview dd {
   margin: 0;
@@ -950,9 +1074,6 @@ async function save() {
   row-gap: 8px;
 }
 @media (max-width: 720px) {
-  .task-filters .el-radio-button {
-    display: inline-block;
-  }
   .change-preview dl {
     grid-template-columns: 1fr;
   }
