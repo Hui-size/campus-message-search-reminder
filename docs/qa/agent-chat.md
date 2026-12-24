@@ -49,7 +49,7 @@
 backend/.venv/Scripts/python -B -m pytest backend/tests/test_agent_intelligence.py backend/tests/test_agent_chat.py backend/tests/test_agent_report.py -q -p no:cacheprovider
 ```
 
-在 `4b0fdd7` 基线上运行全量测试为 **179 passed**（含重复通知回归），另有 1 条 `httpx` 弃用警告。
+在 `0a10e09` 基线上运行全量测试为 **181 passed**（含重复通知回归；已合并 PR #7/#8），另有 1 条 `httpx` 弃用警告。
 
 ---
 
