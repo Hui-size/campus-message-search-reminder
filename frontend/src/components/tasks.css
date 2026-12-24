@@ -1,0 +1,265 @@
+.task-tabs,
+.task-tools,
+.group-title,
+.tasks .task-row {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--gutter);
+}
+.task-tabs {
+  height: 53px;
+  border-bottom: 1px solid var(--line);
+  gap: clamp(12px, 3.4vw, 36px);
+  overflow: auto;
+}
+.task-tabs button {
+  align-self: stretch;
+  min-width: 73px;
+  padding: 0 4px;
+  justify-content: start;
+  border-radius: 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.task-tabs button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--dark);
+  border-color: var(--dark);
+}
+.task-tools {
+  height: 63px;
+  gap: 10px;
+}
+.task-tools .el-dropdown {
+  color: inherit;
+  font-size: inherit;
+}
+.tool {
+  height: var(--control);
+  padding: 0 14px;
+  min-width: 83px;
+  border: 1px solid #dcdce2;
+}
+.tool.active,
+.query-tag {
+  background: var(--hover);
+}
+.query-tag {
+  min-width: 0;
+  max-width: 30%;
+  padding: 4px;
+}
+.display {
+  margin-left: auto;
+  color: var(--muted);
+  padding: 5px;
+}
+.column-option {
+  margin: 6px;
+  cursor: pointer;
+  accent-color: var(--dark);
+}
+.task-group + .task-group {
+  margin-top: 14px;
+}
+.group-title {
+  background: var(--soft);
+  width: 100%;
+  height: 42px;
+  justify-content: start;
+  border-radius: 0;
+  font-size: 14px;
+  gap: 11px;
+  border-bottom: 1px solid #eeeef1;
+}
+.group-title span {
+  color: var(--quiet);
+  margin-left: 4px;
+}
+.group-title svg {
+  margin-left: auto;
+  color: var(--muted);
+}
+.group-title[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.ring {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #9e9eab;
+  border-radius: 50%;
+}
+.group-title i {
+  width: 16px;
+  height: 16px;
+  border-width: 1px;
+}
+[data-state="已逾期"] .group-title i {
+  border-color: var(--red);
+  border-width: 2px;
+}
+[data-state="已完成"] .ring {
+  border-color: var(--green);
+  color: var(--green);
+}
+[data-state="已完成"] .task-name,
+[data-state="已取消"] .task-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.ring:enabled svg {
+  opacity: 0;
+}
+.ring:hover svg,
+.ring:focus-visible svg {
+  opacity: 1;
+}
+.tasks .task-row {
+  height: 60px;
+  margin: 0;
+  gap: 10px;
+  border: 0;
+  border-bottom: 1px solid #eaeaf0;
+}
+.task-row:hover,
+.task-row .task-info:hover:not(:disabled) {
+  background: #fafafb;
+}
+.task-info {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  text-align: left;
+  justify-content: start;
+  gap: 0;
+}
+.task-id {
+  width: 11%;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.task-name {
+  flex: 1;
+  font-weight: 500;
+  padding-right: 12px;
+}
+.task-name small {
+  margin: 0;
+  color: var(--red);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-info svg {
+  color: #b37719;
+  margin-right: 6px;
+}
+.place {
+  width: 19%;
+  display: flex;
+  padding-right: 10px;
+}
+.place span {
+  background: #f4f4f6;
+  font-size: 13px;
+  color: var(--muted);
+  padding: 4px 10px;
+  text-align: center;
+  min-width: min(80px, 100%);
+  max-width: 100%;
+  border-radius: 5px;
+}
+.task-info time {
+  width: 34%;
+  font-size: 14px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+}
+time i {
+  background: #b0b0bb;
+}
+[data-state="已逾期"] time {
+  color: var(--red);
+}
+[data-state="已逾期"] time i {
+  background: var(--red);
+}
+.owner {
+  width: 13%;
+  font-size: 14px;
+  color: var(--muted);
+}
+.empty {
+  padding: 16px 28px;
+  color: var(--quiet);
+}
+@media (max-width: 930px) {
+  .task-info .place {
+    width: 16%;
+  }
+  .task-id {
+    width: 14%;
+  }
+  .task-info time {
+    width: 30%;
+  }
+}
+@media (max-width: 630px) {
+  .task-tabs {
+    gap: 14px;
+    height: 46px;
+  }
+  .task-tabs button {
+    min-width: auto;
+    font-size: 14px;
+  }
+  .tasks .task-row {
+    gap: 8px;
+    height: 68px;
+  }
+  .task-info {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-rows: 25px 20px;
+    align-content: center;
+    column-gap: 7px;
+  }
+  .task-name {
+    grid-column: 1/-1;
+    grid-row: 1;
+    padding: 0;
+  }
+  .task-info .place,
+  .task-id {
+    display: none;
+  }
+  .task-info time,
+  .owner {
+    font-size: 12px;
+    width: auto;
+  }
+  .task-tools {
+    gap: 5px;
+    height: 54px;
+  }
+  .tool {
+    padding: 0 8px;
+    min-width: 0;
+    font-size: 14px;
+  }
+  .display {
+    font-size: 13px;
+  }
+  .display svg {
+    display: none;
+  }
+  .topline .primary-action {
+    padding: 0 7px;
+    gap: 2px;
+  }
+  .workspace-status {
+    gap: 3px;
+    font-size: 12px;
+  }
+}

@@ -12,11 +12,27 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   const click = (text) => page.getByText(text, { exact: true }).first().click();
   await page.goto(process.env.SMOKE_URL || "http://127.0.0.1:5173");
-  await page.getByPlaceholder("至少 3 个字符").fill("qa_" + Date.now());
+  const username = "qa_" + Date.now();
+  await page.getByPlaceholder("至少 3 个字符").fill(username);
   await page.getByPlaceholder("至少 8 个字符").fill("mock-smoke");
+  await page.route(
+    "**/api/kbs",
+    (route) =>
+      route.fulfill({ status: 503, json: { message: "测试加载失败" } }),
+    { times: 1 },
+  );
   await click("注册并进入");
+  await page.getByText("知识库加载失败", { exact: true }).waitFor();
+  assert.equal(await page.getByText("创建第一个知识库").count(), 0);
+  await click("重新加载");
+  await page.getByText("创建第一个知识库").waitFor();
   await click("＋ 新建知识库");
-  await page.locator(".el-message-box input").fill("测试课程");
+  const prompt = page.locator(".el-message-box");
+  assert.ok((await prompt.boundingBox()).width <= 421);
+  await prompt.locator("input").fill("   ");
+  await click("创建");
+  await prompt.locator(".el-message-box__errormsg").waitFor();
+  await prompt.locator("input").fill("测试课程");
   await click("创建");
   await page.getByPlaceholder("会话名称，如软件工程课程群").fill("课程群");
   await click("创建会话");
@@ -26,12 +42,40 @@ try {
       "2026-12-21 10:00 | 张老师 | 提交报告。\n2026-12-22 09:00 | 张老师 | 报告截止日期已调整。",
     );
   await click("导入文本");
+  const messages = page.locator(".message-link");
+  await messages.last().click();
+  const body = page.locator(".original pre");
+  assert.equal(await body.innerText(), "报告截止日期已调整。");
+  await page.locator(".neighbor").getByText("提交报告。").waitFor();
+  await page.getByRole("button", { name: "选中此消息" }).click();
+  assert.equal(await page.locator(".mail-item input:checked").count(), 1);
+  await click("取消选中");
+  await click("最早在前");
+  assert.match(await messages.first().innerText(), /截止/);
+  await click("筛选");
+  await page.getByLabel("发送日期").fill("2026-12-21");
+  await page.getByText("1 条消息").waitFor();
+  assert.equal(await body.innerText(), "提交报告。");
+  await click("重置筛选");
+  await page.getByText("2 条消息").waitFor();
+  await page.locator(".reader-title strong").click();
   await click("上下文");
   await page.getByText("原消息与前后文").waitFor();
   await page.keyboard.press("Escape");
   await page.getByText("原消息与前后文").waitFor({ state: "hidden" });
   await page.getByPlaceholder("搜索消息正文").fill("截止");
   await page.getByText("1 条消息").waitFor();
+  assert.equal(await page.locator(".mail-lines mark").innerText(), "截止");
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Narrowing a desktop reader keeps the open detail visible.
+  await body.waitFor();
+  await page.locator(".return-list").click();
+  await messages.first().click();
+  await body.waitFor();
+  assert.equal(await body.innerText(), "报告截止日期已调整。");
+  await page.locator(".return-list").click();
+  await messages.first().waitFor();
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.locator("article input[type=checkbox]").check();
   await click("提取待办（1）");
   await click("核对并处理");
@@ -47,35 +91,102 @@ try {
     .last()
     .fill("2020-12-28T17:00");
   await click("确认创建");
+  await page.locator(".task-row .more").first().click();
   await click("标为已读");
+  await page.locator(".task-info svg").waitFor({ state: "hidden" });
+  await page.locator(".task-info").click();
   await page.getByText(/（已读）/).waitFor();
-  await click("完成");
+  await page.keyboard.press("Escape");
+  await page.getByText(/（已读）/).waitFor({ state: "hidden" });
+  await page.locator(".task-row .ring").click();
   await page.getByText("已完成", { exact: true }).waitFor();
-  await click("资料");
+  // Manually created tasks must be linked to a real message in the current library.
+  await click("新建待办");
+  await page
+    .locator(".search-results button")
+    .filter({ hasText: "截止日期" })
+    .click();
+  const editor = page.locator(".el-dialog").filter({ hasText: "任务标题" });
+  await editor.getByLabel("任务标题").fill("整理答辩清单");
+  await editor.getByLabel("截止时间").fill("2099-05-06T15:30");
+  await editor.getByLabel("提醒时间").fill("2099-05-06T15:00");
+  await editor.getByRole("button", { name: "确认创建" }).click();
+  await page
+    .locator(".task-name")
+    .filter({ hasText: "整理答辩清单" })
+    .waitFor();
+  await click("筛选");
+  const search = page.getByPlaceholder("按标题、负责人或地点筛选");
+  await search.fill("答辩清单");
+  await page.locator(".task-row").nth(1).waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".task-row").count(), 1);
+  await search.fill("");
+  await page.locator(".task-row").nth(1).waitFor();
+  await click("显示设置");
+  await page.getByLabel("编号", { exact: true }).uncheck();
+  await page.locator(".task-id").first().waitFor({ state: "hidden" });
+  await click("排序");
+  await page.getByRole("menuitem", { name: "最晚截止" }).click();
+  await page.keyboard.press("Control+k");
+  const command = page.getByPlaceholder("搜索页面、知识库、当前库待办");
+  await command.fill("答辩清单");
+  await command.press("Enter");
+  await page.getByText("待办详情").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText("待办详情").waitFor({ state: "hidden" });
+  await page.locator(".nav-link").filter({ hasText: "资料管理" }).click();
   await page.locator("input[type=file]").setInputFiles({
     name: "demo.md",
     mimeType: "text/markdown",
     buffer: Buffer.from("文档样例"),
   });
+  const doc = page.locator(".doc-row").filter({ hasText: "demo.md" });
+  await doc.getByRole("button", { name: "分析", exact: true }).click();
   await page
-    .locator("article")
-    .filter({ hasText: "demo.md" })
-    .getByText("分析")
-    .click();
-  await page
-    .locator("article")
-    .filter({ hasText: "demo.md" })
-    .locator(".analysis-result")
-    .filter({ hasText: /摘要：\s*文档样例/ })
+    .locator(".doc-detail .analysis-result")
+    .filter({ hasText: /摘要\s*文档样例/ })
     .waitFor();
-  await click("问答");
+  await page.getByLabel("关闭资料详情").click();
+  await page.getByPlaceholder("搜索文件或会话").fill("demo");
+  assert.equal(await page.locator(".doc-row").count(), 1);
+  await page.getByPlaceholder("搜索文件或会话").fill("不存在的资料");
+  await page.getByText("没有匹配的资料").waitFor();
+  await page.getByRole("button", { name: "清空筛选" }).click();
+  await doc.waitFor();
+  await page.locator(".doc-tabs").getByText("聊天记录 1").click();
+  assert.equal(await doc.count(), 0);
+  await page.locator(".doc-row").getByText("聊天摘要").click();
+  await page.locator(".doc-detail .analysis-result").waitFor();
+  await page.getByLabel("关闭资料详情").click();
+  await page.locator(".doc-tabs").getByText("全部 2").click();
+  await page.locator(".doc-tools").getByText("筛选").click();
+  await page.locator(".doc-filter select").first().selectOption("Markdown");
+  await doc.waitFor();
+  assert.equal(await page.locator(".doc-row").count(), 1);
+  await page.locator(".doc-filter").getByText("重置筛选").click();
+  await page.locator(".doc-tools").getByText("筛选").click();
+  await page.locator(".doc-filter").waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await doc.locator(".doc-name").click();
+  await page.locator(".doc-detail h3").filter({ hasText: "demo.md" }).waitFor();
+  await page.getByLabel("关闭资料详情").click();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await doc.locator(".more").click();
+  await page.getByRole("menuitem", { name: "删除" }).click();
+  const confirmBox = page.locator(".el-message-box:visible");
+  await confirmBox.getByText(/确认删除「demo.md」/).waitFor();
+  await confirmBox.getByRole("button", { name: "取消" }).click();
+  await doc.waitFor();
+  await page.locator(".nav-link").filter({ hasText: "智能问答" }).click();
   const scope = page.getByLabel("检索来源");
   await scope.selectOption({ index: 1 });
+  await page.getByRole("button", { name: "筛选条件" }).click();
   await page.getByPlaceholder("全部发送人").fill("张老师");
   await page
     .locator(".scope input[type=datetime-local]")
     .last()
     .fill("2026-12-22T00:00");
+  await page.getByRole("button", { name: "收起筛选" }).click();
   await page.getByPlaceholder("输入问题").fill("报告");
   await click("提问");
   await page
@@ -91,8 +202,48 @@ try {
   await scope.selectOption({ index: 0 });
   await page.getByPlaceholder("输入问题").fill("文档");
   await click("提问");
-  await page.getByText(/本地 · demo.md/).waitFor();
-  await click("报告");
+  await page.getByText(/本地 · demo.md/).click();
+  await page.locator(".qa-context").getByText("文档样例").waitFor();
+  await page.getByLabel("关闭引用").click();
+  const searchHistory = page.getByPlaceholder("搜索会话标题");
+  await searchHistory.fill("报告");
+  assert.equal(await page.locator(".qa-entry").count(), 1);
+  await page.locator(".qa-entry").click();
+  await page.locator(".citation").waitFor();
+  await page.getByRole("button", { name: "筛选条件" }).click();
+  assert.equal(
+    await page.getByPlaceholder("全部发送人").inputValue(),
+    "张老师",
+  );
+  assert.equal(
+    await page
+      .locator(".qa-scope input[type=datetime-local]")
+      .last()
+      .inputValue(),
+    "2026-12-22T00:00",
+  );
+  await page.getByRole("button", { name: "收起筛选" }).click();
+  await page.locator(".qa-body .ref-num").first().click();
+  await page.locator(".qa-context .focus").getByText("提交报告。").waitFor();
+  await page.keyboard.press("Escape");
+  await searchHistory.fill("");
+  const question = page.getByPlaceholder("输入问题");
+  await question.fill("报告");
+  await question.press("Shift+Enter");
+  assert.equal(await question.inputValue(), "报告\n");
+  await question.press("Enter");
+  await page.locator(".qa-message.assistant .qa-byline").nth(1).waitFor();
+  assert.equal(await page.locator(".qa-entry").count(), 2);
+  await page.getByRole("button", { name: "新建对话" }).click();
+  await page.locator(".qa-empty").waitFor();
+  assert.equal(await page.locator(".citation").count(), 0);
+  await page.reload();
+  await page.locator(".nav-link").filter({ hasText: "智能问答" }).click();
+  await page.locator(".qa-entry").filter({ hasText: "报告" }).click();
+  await page.getByText(/历史记录未保存原检索条件/).waitFor();
+  assert.equal(await page.getByLabel("检索来源").inputValue(), "");
+  await page.locator(".nav-link").filter({ hasText: "报告生成" }).click();
+  await click("新建报告");
   await page.getByPlaceholder("输入报告主题").fill("课程总结");
   await click("生成报告");
   const pending = page.waitForEvent("download");
@@ -100,6 +251,19 @@ try {
   const result = await pending;
   assert.match(result.suggestedFilename(), /\.md$/);
   assert.equal(await result.failure(), null);
+  await page.locator(".account button").click();
+  await click("退出");
+  await page.getByLabel("用户名", { exact: true }).fill(username);
+  const password = page.getByLabel("密码", { exact: true });
+  await password.fill("incorrect");
+  await click("登录");
+  await page.locator(".el-message--error").first().waitFor();
+  await password.fill("mock-smoke");
+  await password.press("Enter");
+  await page
+    .locator(".campus-nav")
+    .getByText("测试课程", { exact: true })
+    .waitFor();
   assert.deepEqual(errors, []);
   console.log("Browser smoke OK");
 } finally {
