@@ -6,7 +6,9 @@ const browser = await chromium.launch({
   headless: true,
   args: ["--disable-gpu", "--disable-background-networking"],
 });
-const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+const context = await browser.newContext({
+  viewport: { width: 1100, height: 800 },
+});
 const page = await context.newPage();
 page.setDefaultTimeout(10_000);
 const errors = [];
@@ -132,14 +134,14 @@ try {
   );
   await click("导入文本");
   await status.getByText("处理中", { exact: false }).waitFor();
-  await page.waitForFunction(
-    () => document.querySelector(".import-status")?.textContent?.includes("处理中"),
+  await page.waitForFunction(() =>
+    document.querySelector(".import-status")?.textContent?.includes("处理中"),
   );
   assert.ok(secondImport, "第二次导入应已受理");
   await firstSecondPollDone;
   await page.waitForTimeout(50);
   const beforeLeave = secondDetailReads;
-  await page.getByText("资料", { exact: true }).first().click();
+  await page.locator(".nav-link").filter({ hasText: "资料管理" }).click();
   await page.waitForTimeout(1800);
   assert.equal(
     secondDetailReads,
@@ -147,7 +149,9 @@ try {
     "离开消息中心后不应继续请求该批次的处理状态",
   );
   assert.deepEqual(errors, []);
-  console.log("Import recovery OK: pending polling, failed retry, stop on leave");
+  console.log(
+    "Import recovery OK: pending polling, failed retry, stop on leave",
+  );
 } finally {
   await context.close();
   await browser.close();
