@@ -1,3 +1,5 @@
+import asyncio
+import re
 from typing import AsyncIterator
 
 from app.contracts import (
@@ -36,6 +38,60 @@ def local_evidence(hits: list[Hit], filters: ChatFilters | None = None) -> Evide
             }
         )
     return {"sources": sources, "warnings": warnings_for(sources, filters)}
+
+
+_OVERVIEW = re.compile(
+    r"(?:请问)?(?P<sender>[^，。？！,!?\s]{1,24}?)(?:最近)?(?:都)?(?:发|说|发布)了"
+    r"(?:哪些|什么)(?:内容|消息|通知)?[？?。]?"
+)
+
+
+def sender_overview(reader, scope, filters, sender, limit=10):
+    """按已授权原消息列出发言，不因正文和概览问题的语义相似度低而漏掉通知。"""
+    pool = ChatPool(reader, scope, filters)
+    names = {cite["sender"] for _, cite in pool.pairs}
+    if sender == "老师":
+        teachers = {name for name in names if name.endswith("老师")}
+        if len(teachers) > 1:
+            return "当前范围有多位老师，请在筛选条件中指定发送人后再问。", []
+        if teachers:
+            sender = next(iter(teachers))
+    messages = {}
+    for _, cite in pool.pairs:
+        if cite["sender"] == sender:
+            # 长消息可有多个分块，保留首段并通过引用查看全文。
+            messages.setdefault(cite["msg_id"], cite)
+    if not messages:
+        return "当前会话和筛选范围内没有找到该发送人的消息，请核对发送人名称。", []
+    sources = [
+        dict(cite, ref=i)
+        for i, cite in enumerate(list(messages.values())[-limit:], 1)
+    ]
+    lines = [f"当前范围内{sender}共发了 {len(messages)} 条消息，以下为最近 {len(sources)} 条摘录（北京时间）。"]
+    for item in sources:
+        lines.append(f"[{item['ref']}] {format_beijing(item['sent_at'])}  {item['excerpt']}")
+    return "\n".join(lines), sources
+
+
+async def prepare_answer(workspace, reader, scope, question, recent, filters, mode):
+    match = _OVERVIEW.fullmatch(question.strip()) if filters else None
+    if match:
+        text, sources = await asyncio.to_thread(
+            sender_overview, reader, scope, filters, match["sender"]
+        )
+
+        async def overview_stream():
+            yield text
+
+        return {"sources": sources, "warnings": warnings_for(sources, filters)}, overview_stream()
+
+    query = await workspace.rag.rewrite(question, recent)
+    if mode == "hybrid":
+        evidence = await workspace.agent.collect(scope, query, question)
+    else:
+        hits = await asyncio.to_thread(workspace.rag.retrieve, scope, query, filters=filters)
+        evidence = local_evidence(hits, filters)
+    return evidence, workspace.rag.answer_stream(question, recent, evidence)
 
 
 class RagService(MockIndex):

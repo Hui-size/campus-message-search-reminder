@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.contracts import ContractError
 from app.core.config import uid
 from app.main import app
-from app.rag.qa import local_evidence
+from app.rag.qa import local_evidence, sender_overview
 from app.rag.real import RealRagService
 from app.rag.retrieval.milvus import MilvusIndex
 from app.services.workspace import Workspace
@@ -163,6 +163,27 @@ def test_milvus_batches_keep_global_nearest():
     )
 
 
+def test_sender_overview_uses_only_scoped_original_messages(data):
+    w, scope, group, _ = data
+    text, sources = sender_overview(w.inbox, scope, group, "老师")
+    assert [item["ref"] for item in sources] == [1, 2, 3]
+    assert all(item["sender"] == "张老师" for item in sources)
+    assert "学习通" in text and "北楼" not in text and "收到" not in text
+    window = dict(group, end_at="2026-12-22T00:00:00+08:00")
+    text, sources = sender_overview(w.inbox, scope, window, "张老师")
+    assert len(sources) == 2 and "28 日" not in text
+    assert not sender_overview(w.inbox, scope, dict(group, sender="林同学"), "老师")[1]
+
+
+def test_sender_overview_asks_for_sender_and_counts_long_messages_once(data):
+    w, scope, group, _ = data
+    w.import_chat(scope["kb_id"], group["source_id"], "2026-12-23 09:00 | 李老师 | " + "甲" * 501)
+    text, sources = sender_overview(w.inbox, scope, group, "老师")
+    assert "多位老师" in text and not sources
+    text, sources = sender_overview(w.inbox, scope, group, "李老师")
+    assert len(sources) == 1 and "共发了 1 条" in text
+
+
 def test_amendments_and_ambiguity(data):
     w, scope, a, _ = data
     w.import_chat(
@@ -227,6 +248,12 @@ def test_history_scoped_to_same_source_and_window(monkeypatch):
     assert not captured[-1]
     ask("后来改到几点？")
     assert not captured[-1]
+    previous_calls = len(captured)
+    for question in ("老师发了哪些内容？", "张老师最近都发了哪些通知？"):
+        result = ask(question, filters=f)
+        assert "张老师共发了 3 条消息" in result and "学习通" in result
+        assert "林同学" not in result
+    assert len(captured) == previous_calls
 
 
 def test_index_retry_reuses_ids_and_hides_failed_batch(monkeypatch):
