@@ -1,7 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount, nextTick } from "vue";
-import { ElMessage } from "element-plus";
-import { api, notify, type Model } from "../api";
+import {
+  computed,
+  watch,
+  ref,
+  onMounted,
+  onBeforeUnmount,
+  nextTick,
+} from "vue";
+import Glyph from "../components/Glyph.vue";
+import "./messages.css";
+import { ElMessage, ElDialog } from "element-plus";
+import { api, notify, cloudRag, type Model } from "../api";
 import { isAbortError, waitForDocument } from "../api/polling";
 import {
   displayTime,
@@ -9,10 +18,11 @@ import {
   type ChatRow,
   type Suggestion,
 } from "../api/inbox";
-const props = defineProps<{ kb: string }>();
+const props = defineProps<{ kb: string; draftCount: number }>();
 const emit = defineEmits<{
   review: [Suggestion[], ChatRow[], string];
   changed: [];
+  count: [number];
 }>();
 const source = defineModel<string>("source", { default: "" });
 const sources = ref<Source[]>([]),
@@ -28,6 +38,19 @@ const rows = ref<ChatRow[]>([]),
   keyword = ref(""),
   sender = ref(""),
   day = ref("");
+watch(rows, (value) => emit("count", value.length));
+const activeId = ref(""),
+  detailOpen = ref(false),
+  expanded = ref(false),
+  draftsOpen = ref(!!props.draftCount);
+function toggleMessage(id: string) {
+  selected.value = selected.value.includes(id)
+    ? selected.value.filter((item) => item !== id)
+    : [...selected.value, id];
+}
+const activeSource = computed(() =>
+  sources.value.find((s) => s.source_id === source.value),
+);
 const focus = ref(""),
   context = ref<ChatRow[]>([]);
 interface ImportJob {
@@ -38,18 +61,119 @@ interface ImportJob {
   pollingStopped: boolean;
 }
 const importJob = ref<ImportJob>();
+let listRequest = 0;
 let alive = true,
   importSerial = 0,
   importAbort: AbortController | undefined,
   reviewSerial = 0,
   reviewAbort: AbortController | undefined;
+const stamps = new WeakMap<ChatRow, string>();
+function timestamp(m: ChatRow) {
+  let value = stamps.get(m);
+  if (!value) {
+    value = displayTime(m.sent_at);
+    stamps.set(m, value);
+  }
+  return value;
+}
+const chronological = computed(() =>
+  [...rows.value].sort((a, b) => Date.parse(a.sent_at) - Date.parse(b.sent_at)),
+);
 const visible = computed(() =>
-  rows.value.filter(
+  chronological.value.filter(
     (m) =>
       (!sender.value || m.sender === sender.value) &&
-      (!day.value || displayTime(m.sent_at).startsWith(day.value)) &&
+      (!day.value || dateKey(m) === day.value) &&
       m.body.includes(keyword.value.trim()),
   ),
+);
+
+const thread = ref<HTMLElement>();
+const list = ref<HTMLElement>();
+const loadingContext = ref(false),
+  contextFailed = ref(false),
+  loadFailed = ref(false);
+const orderDesc = ref(false);
+const ordered = computed(() =>
+  orderDesc.value ? [...visible.value].reverse() : visible.value,
+);
+const current = computed(
+  () =>
+    ordered.value.find((m) => m.msg_id === activeId.value) ?? ordered.value[0],
+);
+// Render long imports in batches while filters and selection use the complete conversation.
+const pageSize = 80;
+const limit = ref(pageSize);
+const rendered = computed(() =>
+  ordered.value
+    .slice(0, limit.value)
+    .map((m) => ({ m, part: preview(m.body) })),
+);
+function moreRows() {
+  const el = list.value;
+  if (
+    el &&
+    el.scrollHeight - el.scrollTop - el.clientHeight < 220 &&
+    limit.value < ordered.value.length
+  )
+    limit.value += pageSize;
+}
+function preview(body: string) {
+  const term = keyword.value.trim(),
+    index = body.indexOf(term);
+  if (!term || index < 0)
+    return { before: body.slice(0, 120), match: "", after: "" };
+  const start = Math.max(0, index - 4);
+  return {
+    before: (start ? "…" : "") + body.slice(start, index),
+    match: term,
+    after: body.slice(index + term.length, index + term.length + 100),
+  };
+}
+const colors = ["#e4e6f7", "#f2e5dd", "#dfedeb", "#eee5f2", "#e5ebf4"];
+const senders = computed(() => [...new Set(rows.value.map((m) => m.sender))]);
+const avatarColors = computed(
+  () =>
+    new Map(
+      senders.value.map((sender, i) => [sender, colors[i % colors.length]]),
+    ),
+);
+function avatar(sender: string) {
+  return avatarColors.value.get(sender);
+}
+function dateKey(m: ChatRow) {
+  return timestamp(m).slice(0, 10);
+}
+function dateLabel(m: ChatRow) {
+  return dateKey(m).replace(/^(\d+)-0?(\d+)-0?(\d+)/, "$1年$2月$3日");
+}
+function openMessage(m: ChatRow) {
+  activeId.value = m.msg_id;
+  detailOpen.value = true;
+  draftsOpen.value = false;
+}
+function clearFilters() {
+  keyword.value = sender.value = day.value = "";
+}
+async function copyBody(body: string) {
+  try {
+    await navigator.clipboard.writeText(body);
+    ElMessage.success("已复制原文");
+  } catch {
+    ElMessage.warning("无法访问剪贴板，请选中原文复制");
+  }
+}
+watch([keyword, sender, day, orderDesc, rows], () => {
+  activeId.value = "";
+  limit.value = pageSize;
+  list.value?.scrollTo(0, 0);
+});
+watch(draftsOpen, () => thread.value?.scrollTo(0, 0));
+watch(
+  () => props.draftCount,
+  (n) => {
+    if (!n) draftsOpen.value = false;
+  },
 );
 const chosen = computed(() =>
   visible.value.filter((m) => selected.value.includes(m.msg_id)),
@@ -78,12 +202,29 @@ async function refresh() {
   selected.value = [];
   focus.value = "";
   keyword.value = sender.value = day.value = "";
-  if (source.value) rows.value = await api("/chat-messages" + base());
+  loadFailed.value = false;
+  activeId.value = "";
+  detailOpen.value = false;
+  const id = ++listRequest;
+  if (!source.value) return;
+  try {
+    const data = await api<ChatRow[]>("/chat-messages" + base());
+    if (alive && id === listRequest) rows.value = data;
+  } catch (error) {
+    if (alive && id === listRequest) {
+      loadFailed.value = true;
+      notify(error);
+    }
+  }
 }
 async function init() {
   sources.value = await api("/message-sources?kb_id=" + props.kb);
-  const selected = sources.value.some((item) => item.source_id === source.value);
+  const selected = sources.value.some(
+    (item) => item.source_id === source.value,
+  );
   source.value = selected ? source.value : sources.value[0]?.source_id || "";
+  await nextTick();
+  if (!alive) return;
   creating.value = !source.value;
   await refresh();
 }
@@ -112,8 +253,8 @@ async function create() {
   name.value = "";
   creating.value = false;
   showImport.value = true;
-  await nextTick();
-  await refresh();
+  await changeSource();
+  emit("changed");
 }
 async function followDocument(
   job: ImportJob,
@@ -163,7 +304,8 @@ async function followDocument(
 async function upload(file?: File) {
   // FormData 的文本字段会把换行扩为 CRLF。以 UTF-8 文件发送，保留粘贴的字节数。
   const payload =
-    file ?? new File([text.value], "chat.txt", { type: "text/plain;charset=utf-8" });
+    file ??
+    new File([text.value], "chat.txt", { type: "text/plain;charset=utf-8" });
   if (payload.size > 2 * 1024 * 1024)
     throw new Error("聊天文本最多 2 MiB，请分批导入。");
   const kb = props.kb,
@@ -176,12 +318,9 @@ async function upload(file?: File) {
   form.append("kb_id", kb);
   form.append("source_id", sourceId);
   form.append("file", payload);
-  const doc = await api<Model["Document"]>(
-    "/chat-imports",
-    "POST",
-    form,
-    { signal: controller.signal },
-  );
+  const doc = await api<Model["Document"]>("/chat-imports", "POST", form, {
+    signal: controller.signal,
+  });
   if (serial !== importSerial || !alive) return;
   const job: ImportJob = {
     docId: doc.doc_id,
@@ -202,13 +341,41 @@ function pick(e: Event) {
   input.value = "";
   if (file) run(() => upload(file));
 }
-async function locate(id: string) {
-  const result = await api<Model["ChatContext"]>(
-    "/chat-messages/" + id + "/context" + base(),
-  );
-  context.value = result.messages;
-  focus.value = result.focus_id;
-}
+const retryContext = ref(0);
+watch(
+  [() => current.value?.msg_id, source, retryContext],
+  async ([id], _, onCleanup) => {
+    context.value = [];
+    focus.value = "";
+    expanded.value = false;
+    contextFailed.value = false;
+    loadingContext.value = false;
+    thread.value?.scrollTo(0, 0);
+    if (!id || current.value?.source_id !== source.value) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    loadingContext.value = true;
+    try {
+      const result = await api<Model["ChatContext"]>(
+        "/chat-messages/" + id + "/context" + base(),
+        "GET",
+        undefined,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      if (result.focus_id !== current.value?.msg_id) {
+        contextFailed.value = true;
+        return;
+      }
+      context.value = result.messages;
+      focus.value = result.focus_id;
+    } catch (error) {
+      if (!controller.signal.aborted) contextFailed.value = true;
+    } finally {
+      if (!controller.signal.aborted) loadingContext.value = false;
+    }
+  },
+);
 async function review() {
   if (reviewing.value || busy.value) return;
   const kb = props.kb,
@@ -244,6 +411,8 @@ async function review() {
       return;
     }
     emit("review", suggestions, evidence, scope);
+    draftsOpen.value = true;
+    detailOpen.value = true;
   } catch (error) {
     if (!isAbortError(error)) notify(error);
   } finally {
@@ -285,82 +454,150 @@ async function retryImport() {
 }
 </script>
 <template>
-  <div class="inbox">
-    <div class="row">
-      <h3>消息中心</h3>
-      <el-button
+  <div class="message-hub" :class="{ reading: detailOpen }">
+    <Teleport to="#message-actions">
+      <button
         v-if="sources.length"
+        class="plain tool"
         :disabled="busy"
         @click="toggleCreating"
-        >{{ creating ? "返回会话" : "新建会话" }}</el-button
       >
-    </div>
-    <template v-if="creating">
-      <p>
-        按群聊或私聊建立来源，再导入脱敏聊天记录。原消息与问答历史分开保存。
-      </p>
-      <form class="row" @submit.prevent="run(create)">
-        <el-input
-          v-model="name"
-          placeholder="会话名称，如软件工程课程群"
-          maxlength="80"
-        />
-        <select v-model="kind" aria-label="会话类型">
-          <option value="group">群聊</option>
-          <option value="direct">私聊</option>
-        </select>
-        <el-button
-          type="primary"
-          native-type="submit"
-          :disabled="busy || !name.trim()"
-          >创建会话</el-button
-        >
-      </form>
-    </template>
-    <template v-else-if="source">
-      <div class="row">
-        <select
-          v-model="source"
-          aria-label="当前会话"
-          :disabled="busy"
-          @change="run(changeSource)"
-        >
-          <option v-for="s in sources" :key="s.source_id" :value="s.source_id">
-            {{ s.name }} · {{ s.kind === "group" ? "群聊" : "私聊" }} ·
-            {{ s.source_id.slice(0, 6) }}
-          </option>
-        </select>
-        <el-button :disabled="busy" @click="showImport = !showImport">{{
-          showImport ? "收起导入" : "导入记录"
-        }}</el-button>
-        <el-button text :disabled="busy" @click="run(refresh)">刷新</el-button>
-      </div>
-      <div class="panel" v-if="showImport">
-        <p>只导入有权使用的脱敏文本。按北京时间，每条一行，最多 2 MiB。</p>
-        <el-input
-          type="textarea"
-          v-model="text"
-          :rows="4"
-          placeholder="2026-12-21 10:00 | 张老师 | 请提交项目报告。"
-        />
-        <div class="row">
+        <Glyph name="plus" :size="16" />新建会话
+      </button>
+      <button
+        v-if="source"
+        class="primary-action"
+        :disabled="busy"
+        @click="showImport = true"
+      >
+        <Glyph name="upload" :size="16" />导入记录
+      </button>
+    </Teleport>
+    <component
+      :is="sources.length ? ElDialog : 'div'"
+      v-if="creating"
+      :model-value="creating"
+      @close="creating = false"
+      :title="sources.length ? '新建会话' : undefined"
+      width="440px"
+      :class="sources.length ? '' : 'mail-empty'"
+      ><h2 v-if="!sources.length">创建第一个会话</h2>
+      <div class="create-source">
+        <p>
+          按群聊或私聊建立来源，再导入脱敏聊天记录。原消息与问答历史分开保存。
+        </p>
+        <form class="row" @submit.prevent="run(create)">
+          <el-input
+            v-model="name"
+            placeholder="会话名称，如软件工程课程群"
+            maxlength="80"
+          />
+          <select v-model="kind" aria-label="会话类型">
+            <option value="group">群聊</option>
+            <option value="direct">私聊</option>
+          </select>
           <el-button
             type="primary"
-            :disabled="busy || !text.trim()"
-            @click="run(() => upload())"
-            >导入文本</el-button
+            native-type="submit"
+            :disabled="busy || !name.trim()"
+            >创建会话</el-button
           >
-          或上传 UTF-8 TXT
-          <input
-            aria-label="上传聊天记录"
-            type="file"
-            accept=".txt"
-            :disabled="busy || !!text"
-            @change="pick"
+        </form>
+      </div></component
+    >
+    <template v-if="source">
+      <div class="source-bar">
+        <div class="source-picker">
+          <Glyph :name="activeSource?.kind === 'group' ? 'people' : 'chat'" />
+          <b class="cut">{{ activeSource?.name }}</b><Glyph
+            name="down"
+            :size="15"
           />
+          <select
+            v-model="source"
+            aria-label="当前会话"
+            :disabled="busy"
+            @change="run(changeSource)"
+          >
+            <option
+              v-for="s in sources"
+              :key="s.source_id"
+              :value="s.source_id"
+            >
+              {{ s.name }} · {{ s.kind === "group" ? "群聊" : "私聊" }} ·
+              {{ s.source_id.slice(0, 6) }}
+            </option>
+          </select>
         </div>
+        <button
+          class="plain icon-action"
+          aria-label="刷新消息"
+          title="刷新消息"
+          :disabled="busy"
+          @click="run(refresh)"
+        >
+          <Glyph name="refresh" :size="16" />
+        </button>
+        <span class="spacer" />
+        <button
+          v-if="draftCount"
+          class="plain view-drafts"
+          @click="
+            draftsOpen = !draftsOpen;
+            detailOpen = true;
+          "
+        >
+          {{ draftsOpen ? "返回原文" : "待核对 " + draftCount }}
+        </button>
+        <button
+          class="plain tool extract"
+          :disabled="busy || reviewing || !chosen.length || chosen.length > 100"
+          @click="review"
+        >
+          <Glyph name="tasks" :size="16" />{{
+            reviewing ? "提取中…" : "提取待办（" + chosen.length + "）"
+          }}
+        </button>
       </div>
-      <div v-if="importJob" class="panel import-status" role="status">
+      <el-dialog
+        v-model="showImport"
+        title="导入聊天记录"
+        width="560px"
+        destroy-on-close
+      >
+        <div class="mail-import">
+          <strong>{{ activeSource?.name }}</strong>
+          <p v-if="cloudRag" role="status">
+            已开启云端问答，导入时将发送聊天正文。
+          </p>
+          <p>请仅导入有权使用的脱敏记录。每条一行，时间按北京时间填写。</p>
+          <el-input
+            type="textarea"
+            v-model="text"
+            :rows="6"
+            placeholder="2026-12-21 10:00 | 张老师 | 请提交项目报告。"
+          />
+          <div class="row import-actions">
+            <span>UTF-8 · 最大 2 MiB</span>
+            <el-button
+              type="primary"
+              :disabled="busy || !text.trim()"
+              @click="run(() => upload())"
+              >导入文本</el-button
+            >
+            <label class="plain file-trigger">
+              <Glyph name="upload" :size="15" />上传 TXT 文件
+              <input
+                aria-label="上传聊天记录"
+                type="file"
+                accept=".txt"
+                :disabled="busy || !!text"
+                @change="pick"
+            /></label>
+          </div>
+        </div>
+      </el-dialog>
+      <div v-if="importJob" class="import-status" role="status">
         <b>{{ importJob.filename }}</b>
         <span>
           {{
@@ -380,68 +617,241 @@ async function retryImport() {
           v-if="importJob.status === 'failed' || importJob.pollingStopped"
           :disabled="busy"
           @click="run(retryImport)"
-          >{{ importJob.status === "failed" ? "重试处理" : "重新查询" }}</el-button
+          >{{
+            importJob.status === "failed" ? "重试处理" : "重新查询"
+          }}</el-button
         >
       </div>
-      <template v-if="rows.length">
-        <div class="row">
-          <el-input v-model="keyword" clearable placeholder="搜索消息正文" />
-          <select v-model="sender" aria-label="发送人">
-            <option value="">全部发送人</option>
-            <option v-for="s in new Set(rows.map((m) => m.sender))" :key="s">
-              {{ s }}
-            </option>
-          </select>
-          <input type="date" v-model="day" aria-label="发送日期" />
-        </div>
-        <div class="row">
-          <strong>{{ visible.length }} 条消息</strong>
-          <el-button
-            type="primary"
-            :loading="reviewing"
-            :disabled="busy || reviewing || !chosen.length || chosen.length > 100"
-            @click="review"
-            >提取待办（{{ chosen.length }}）</el-button
-          >
-        </div>
-        <p>
-          勾选同一事项的相关消息，最多 100 条。仅对当前可见的选中项生成建议。
-        </p>
-        <article v-for="m in visible" :key="m.msg_id">
-          <div class="row">
-            <input
-              type="checkbox"
-              :value="m.msg_id"
-              v-model="selected"
-              :aria-label="'选择消息 ' + m.sender"
-            /><b>{{ m.sender }}</b
-            >{{ displayTime(m.sent_at)
-            }}<el-button
-              text
-              :disabled="busy"
-              @click="run(() => locate(m.msg_id))"
-              >上下文</el-button
-            >
+
+      <div v-if="busy && !rows.length" class="mail-empty">正在加载消息…</div>
+      <div v-else-if="loadFailed" class="mail-empty">
+        消息加载失败<button class="plain tool" @click="run(refresh)">
+          重新加载
+        </button>
+      </div>
+      <div v-else-if="!rows.length" class="mail-empty">
+        <Glyph name="mail" :size="28" />会话暂无消息，请导入聊天记录。
+      </div>
+      <div v-else class="mail-grid">
+        <section class="mail-list">
+          <div class="mail-search">
+            <div>
+              <Glyph name="search" :size="16" /><input
+                v-model="keyword"
+                placeholder="搜索消息正文"
+                aria-label="搜索消息正文"
+              /><button
+                v-if="keyword"
+                class="plain"
+                aria-label="清除搜索"
+                @click="keyword = ''"
+              >
+                <Glyph name="close" :size="15" />
+              </button>
+            </div>
+            <el-popover trigger="click" placement="bottom-end" :width="224">
+              <template #reference
+                ><button class="plain tool" :class="{ active: day || sender }">
+                  <Glyph name="filter" :size="16" />筛选{{
+                    Number(!!sender) + Number(!!day) || ""
+                  }}
+                </button></template
+              >
+              <div class="mail-filters">
+                <label
+                  >发送人<select v-model="sender" aria-label="发送人">
+                    <option value="">全部发送人</option>
+                    <option v-for="s in senders" :key="s">{{ s }}</option>
+                  </select></label
+                >
+                <label
+                  >发送日期<input
+                    type="date"
+                    v-model="day"
+                    aria-label="发送日期"
+                /></label>
+                <button class="plain tool" @click="sender = day = ''">
+                  重置筛选
+                </button>
+              </div>
+            </el-popover>
           </div>
-          <pre>{{ m.body }}</pre>
-        </article>
-      </template>
-      <p v-else-if="!showImport">会话暂无消息，请导入聊天记录。</p>
+          <div class="list-meta">
+            <span>{{ visible.length }} 条消息</span>
+            <button v-if="selected.length" class="plain" @click="selected = []">
+              清空选择
+            </button>
+            <button class="plain" @click="orderDesc = !orderDesc">
+              <Glyph name="sort" :size="14" />{{
+                orderDesc ? "最新在前" : "最早在前"
+              }}
+            </button>
+          </div>
+          <div ref="list" class="mail-scroll" @scroll="moreRows">
+            <template v-for="({ m, part }, i) in rendered" :key="m.msg_id">
+              <div
+                v-if="!i || dateKey(m) !== dateKey(ordered[i - 1])"
+                class="date-band"
+              >
+                {{ dateLabel(m) }}
+              </div>
+              <article
+                class="mail-item"
+                :class="{ current: current?.msg_id === m.msg_id }"
+              >
+                <input
+                  type="checkbox"
+                  :value="m.msg_id"
+                  v-model="selected"
+                  :aria-label="'选择消息 ' + m.sender"
+                />
+                <button
+                  class="plain message-link"
+                  :aria-current="
+                    current?.msg_id === m.msg_id ? 'true' : undefined
+                  "
+                  @click="openMessage(m)"
+                >
+                  <span
+                    class="sender-icon"
+                    :style="{ background: avatar(m.sender) }"
+                    >{{ m.sender.slice(0, 1) }}</span
+                  >
+                  <span class="mail-lines"
+                    ><span
+                      ><b class="cut">{{ m.sender }}</b
+                      ><time>{{ timestamp(m).slice(11) }}</time></span
+                    >
+                    <span class="cut"
+                      >{{ part.before
+                      }}<mark v-if="part.match">{{ part.match }}</mark
+                      >{{ part.after }}</span
+                    ></span
+                  >
+                </button>
+              </article>
+            </template>
+            <button
+              v-if="limit < ordered.length"
+              class="plain more-rows"
+              @click="limit += pageSize"
+            >
+              加载更多消息
+            </button>
+            <div v-if="!visible.length" class="mail-empty">
+              没有匹配的消息<button class="plain tool" @click="clearFilters">
+                清空筛选
+              </button>
+            </div>
+          </div>
+          <div class="mail-hint">
+            {{
+              chosen.length > 100
+                ? "超过 100 条，请减少选择"
+                : "仅提取当前列表中勾选的消息，最多 100 条"
+            }}
+          </div>
+        </section>
+        <section class="mail-reader">
+          <div class="reader-title">
+            <button class="plain return-list" @click="detailOpen = false">
+              <Glyph name="back" :size="16" />列表
+            </button>
+            <strong>{{
+              draftsOpen && draftCount ? "待办建议" : "消息详情"
+            }}</strong>
+            <template v-if="current && !(draftsOpen && draftCount)">
+              <button class="plain" @click="copyBody(current.body)">
+                <Glyph name="copy" :size="15" />复制原文
+              </button>
+              <button class="plain" :disabled="!focus" @click="expanded = true">
+                <Glyph name="chat" :size="15" />上下文
+              </button>
+            </template>
+          </div>
+          <div class="reader-scroll" ref="thread">
+            <div v-if="draftsOpen && draftCount" class="draft-pane">
+              <slot />
+            </div>
+            <template v-else-if="current">
+              <div class="original">
+                <div class="byline">
+                  <span
+                    class="sender-icon"
+                    :style="{ background: avatar(current.sender) }"
+                    >{{ current.sender.slice(0, 1) }}</span
+                  >
+                  <div>
+                    <b>{{ current.sender }}</b>
+                    <div>
+                      {{ displayTime(current.sent_at) }} ·
+                      {{ activeSource?.name }}
+                    </div>
+                  </div>
+                </div>
+                <pre>{{ current.body }}</pre>
+                <button
+                  class="plain tool"
+                  @click="toggleMessage(current.msg_id)"
+                >
+                  <Glyph
+                    :name="selected.includes(current.msg_id) ? 'check' : 'plus'"
+                    :size="15"
+                  />{{
+                    selected.includes(current.msg_id)
+                      ? "取消选中"
+                      : "选中此消息"
+                  }}
+                </button>
+              </div>
+              <div class="context-list">
+                <strong>前后消息</strong>
+                <p v-if="loadingContext">正在加载前后文…</p>
+                <p v-else-if="contextFailed">
+                  上下文加载失败
+                  <button class="plain tool" @click="retryContext++">
+                    重试
+                  </button>
+                </p>
+                <p v-else-if="context.length < 2">这条消息暂无前后文。</p>
+                <template v-else v-for="m in context" :key="m.msg_id">
+                  <div v-if="m.msg_id === focus" class="anchor-mark">
+                    当前消息 · {{ timestamp(m).slice(11) }}
+                  </div>
+                  <div v-else class="neighbor">
+                    <div>
+                      <b>{{ m.sender }}</b><time>{{
+                        dateKey(m) === dateKey(current)
+                          ? timestamp(m).slice(11)
+                          : displayTime(m.sent_at)
+                      }}</time>
+                    </div>
+                    <pre>{{ m.body }}</pre>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <div v-else class="mail-empty">请选择一条消息</div>
+          </div>
+        </section>
+      </div>
     </template>
-    <el-dialog
-      :model-value="!!focus"
-      title="原消息与前后文"
-      width="min(560px, 94vw)"
-      @close="focus = ''"
-    >
-      <div
+    <div v-else-if="!creating" class="mail-empty">
+      <span v-if="busy">正在加载会话…</span
+      ><button v-else class="plain tool" @click="run(init)">
+        重新加载会话
+      </button>
+    </div>
+    <el-dialog v-model="expanded" title="原消息与前后文" width="560px"
+      ><div
         v-for="m in context"
         :key="m.msg_id"
-        :class="{ panel: m.msg_id === focus }"
+        class="full-context"
+        :class="{ highlighted: m.msg_id === focus }"
       >
         <b>{{ m.sender }} · {{ displayTime(m.sent_at) }}</b>
         <pre>{{ m.body }}</pre>
-      </div>
-    </el-dialog>
+      </div></el-dialog
+    >
   </div>
 </template>
