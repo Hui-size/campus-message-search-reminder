@@ -6,6 +6,19 @@
 
 **边界**　不自动读取微信或 QQ，不要求开发实时聊天、邮箱同步、OCR 或系统外推送。关闭网页时不会主动弹窗，重新进入时补查到期和逾期事项。保留原有附件、报告与公开信息查询能力，聊天内容默认不用于联网搜索。调用云端向量或生成服务前说明发送范围并取得授权，课堂演示只用脱敏或自制数据。
 
+## Windows 快速部署
+
+安装并启动 Docker Desktop，切换至 Linux 容器。解压到独立目录后双击根目录的 [campus.cmd](campus.cmd)，或在 PowerShell 中运行以下命令。
+
+```powershell
+.\campus.cmd start
+.\campus.cmd status
+```
+
+首次构建需要联网。看到 Ready 后打开 [校园工作空间](http://127.0.0.1:8080)，自行注册账号。默认使用 MySQL 8.4 和离线规则处理，数据保留在 Docker 卷内。停止用 `.\campus.cmd stop`，重新启动可用 `.\campus.cmd start -NoBuild`。请妥善保管自动生成的 `.env.mysql`，切勿提交或转发。
+
+[部署、备份与恢复](docs/deployment-mysql.md) · [第八步验收记录](docs/qa/stage-8-deployment.md) · [真实模型配置](docs/deployment-mysql.md#21-可选接入真实-rag)
+
 ## 本轮交接
 
 默认 `APP_MODE=mock` 仍是聊天与待办的单进程内存联调框架，启动后新建知识库，在「消息中心」创建会话，导入[课程群样例](tests/chat-demo.txt)或粘贴文本（UTF-8，最多 2 MiB）。按发送人、日期或正文搜索，点「上下文」核对改期消息，清空筛选后勾选第 1、3、4 条，点「提取待办」。核对标题、负责人、提交渠道与北京时间，点击「确认创建」后才会保存。可用未来两分钟作为提醒时间，设置更晚的截止时间，观察站内提示。删除批次请到「资料」页，保留已确认的待办并提示来源失效。
@@ -56,7 +69,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 打开 [联调页面](http://127.0.0.1:5173) 或 [Swagger](http://localhost:8000/docs)。先注册测试账号，创建知识库，上传一份 UTF-8 的 Markdown 或 TXT。点击分析，进入问答查看来源，再生成报告并下载 Markdown。后端重启后需重新注册。停止服务在两个终端分别按 Ctrl+C。
 
-也可在根目录使用 `docker compose up --build` 启动原模拟前后端，通过 [Nginx](http://127.0.0.1:8080) 访问，停止用 `docker compose down`。MySQL 持久编排单独放在 [compose.mysql.yaml](compose.mysql.yaml)，按 [部署说明](docs/deployment-mysql.md) 复制 `.env.mysql.example` 为本机忽略的 `.env.mysql` 后启动；它使用 MySQL 8.4、独立私有数据库卷与附件卷，Nginx 保留 SSE 非缓冲代理。两种 Compose 不要同时启动。
+仅需内存演示时，可单独运行 `docker compose up --build`。它使用另一份编排，重启会丢失演示数据。默认也使用 8080 端口，请先停止持久部署或改用其他端口。
 
 ## 目录与交接
 

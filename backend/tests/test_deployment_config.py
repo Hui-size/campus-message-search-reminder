@@ -45,3 +45,41 @@ def test_real_rag_dependencies_are_installed_only_when_requested():
     ignored = (ROOT / ".gitignore").read_text("utf8")
     assert "backend/var/" in ignored
     assert "models/" in ignored
+
+
+def test_health_checks_persistent_database_without_model_requests(tmp_path):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.exc import OperationalError
+    from unittest.mock import patch
+
+    from app.core.settings import Settings
+    from app.main import create_app
+
+    app = create_app(settings=Settings(
+        mode="sqlite",
+        database_url=f"sqlite+pysqlite:///{(tmp_path / 'health.db').as_posix()}",
+        session_secret="deployment-health-test-secret-" * 2,
+        storage_dir=tmp_path / "storage",
+    ))
+    with TestClient(app) as client:
+        assert client.get("/healthz").json() == {
+            "status": "ok", "database": "sqlite", "rag": "mock",
+        }
+        with patch.object(app.state.database, "read",
+                          side_effect=OperationalError("private", {}, Exception())):
+            failed = client.get("/healthz")
+            assert failed.status_code == 503
+            assert "private" not in failed.text
+        assert "/healthz" not in client.get("/openapi.json").json()["paths"]
+
+
+def test_persistent_services_and_backup_boundary():
+    services = yaml.safe_load((ROOT / "compose.mysql.yaml").read_text("utf8"))["services"]
+    assert not any("ports" in services[key] for key in ("mysql", "backend"))
+    assert all(service.startswith("127.0.0.1:") for service in services["frontend"]["ports"])
+    assert "reminders" in services["mysql"]["healthcheck"]["test"][1]
+    for key in ("backend", "frontend"):
+        assert "/healthz" in str(services[key]["healthcheck"]["test"])
+    assert services["maintenance"]["profiles"] == ["maintenance"]
+    assert "MYSQL_ROOT_PASSWORD" not in services["maintenance"]["environment"]
+    assert "PyMySQL[rsa]" in (ROOT / "backend/requirements.txt").read_text("utf8")

@@ -74,6 +74,18 @@ def create_app(
         application.include_router(inbox_router)
     else:
         application.include_router(persistent_router)
+
+    @application.get("/healthz", include_in_schema=False)
+    def health():
+        if database is not None:
+            with database.read() as connection:
+                connection.exec_driver_sql("SELECT 1 FROM reminders LIMIT 1").close()
+            if settings.mode == "mysql" and not (
+                settings.storage_dir.is_dir() and os.access(settings.storage_dir, os.W_OK | os.X_OK)
+            ):
+                return JSONResponse({"status": "unavailable"}, status_code=503)
+        return {"status": "ok", "database": settings.mode, "rag": settings.rag_mode}
+
     application.openapi = lambda: SPEC
 
     @application.exception_handler(ContractError)
