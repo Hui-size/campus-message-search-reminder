@@ -12,6 +12,20 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   const click = (text) => page.getByText(text, { exact: true }).first().click();
   await page.goto(process.env.SMOKE_URL || "http://127.0.0.1:5173");
+  const capture = async (name) => {
+    if (process.env.LAYOUT_SHOTS)
+      await page.screenshot({
+        path: process.env.LAYOUT_SHOTS + "/" + name + ".png",
+      });
+  };
+  await page.locator("#username").waitFor();
+  assert.equal(await page.getByLabel("使用示例").count(), 0);
+  const loginBox = await page.locator(".entry form").boundingBox();
+  assert.ok(
+    Math.abs(loginBox.x + loginBox.width / 2 - page.viewportSize().width / 2) <
+      2,
+  );
+  await capture("login");
   const username = "qa_" + Date.now();
   await page.getByPlaceholder("至少 3 个字符").fill(username);
   await page.getByPlaceholder("至少 8 个字符").fill("mock-smoke");
@@ -49,6 +63,31 @@ try {
   await page.locator(".neighbor").getByText("提交报告。").waitFor();
   await page.getByRole("button", { name: "选中此消息" }).click();
   assert.equal(await page.locator(".mail-item input:checked").count(), 1);
+  const toggle = page.locator(".reader-toggle");
+  const list = page.locator(".mail-list");
+  const width = (await list.boundingBox()).width;
+  await page.locator(".el-message").first().waitFor({ state: "hidden" });
+  await capture("open");
+  await page.getByRole("button", { name: "收起消息详情" }).click();
+  assert.equal(await body.isVisible(), false);
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.ok((await list.boundingBox()).width > width + 200);
+  await messages.first().click();
+  assert.equal(await body.isVisible(), false);
+  assert.equal(await page.locator(".mail-item input:checked").count(), 1);
+  await page.mouse.move(5, 5);
+  const senderBox = await messages.first().locator("b").boundingBox();
+  const previewBox = await messages
+    .first()
+    .locator(".mail-lines > .cut")
+    .boundingBox();
+  assert.ok(Math.abs(senderBox.y - previewBox.y) < 4);
+  await capture("closed");
+  await toggle.press("Enter");
+  await body.waitFor();
+  assert.equal(await body.innerText(), "提交报告。");
+  assert.equal((await list.boundingBox()).width, width);
+  await messages.last().click();
   await click("取消选中");
   await click("最早在前");
   assert.match(await messages.first().innerText(), /截止/);
@@ -77,7 +116,9 @@ try {
   await messages.first().waitFor();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.locator("article input[type=checkbox]").check();
+  await toggle.click();
   await click("提取待办（1）");
+  await page.getByRole("button", { name: "收起待办建议" }).waitFor();
   await click("核对并处理");
   await click("忽略此建议");
   await click("提取待办（1）");
@@ -251,8 +292,31 @@ try {
   const result = await pending;
   assert.match(result.suggestedFilename(), /\.md$/);
   assert.equal(await result.failure(), null);
-  await page.locator(".account button").click();
-  await click("退出");
+  const account = page.getByRole("button", { name: "个人账户", exact: true });
+  const options = page.locator("#account-options");
+  const dots = await account.locator("svg").boundingBox();
+  const clickDots = (offset = 0) =>
+    page.mouse.click(
+      dots.x + dots.width / 2 + offset,
+      dots.y + dots.height / 2,
+    );
+  await clickDots();
+  await options.waitFor();
+  assert.equal(await options.locator("strong").innerText(), username);
+  await clickDots();
+  await options.waitFor({ state: "hidden" });
+  await clickDots(16);
+  await options.waitFor();
+  await page.locator(".topline").click();
+  await options.waitFor({ state: "hidden" });
+  await account.press("Enter");
+  await options.waitFor();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  await options.waitFor({ state: "hidden" });
+  assert.ok(await account.evaluate((el) => el === document.activeElement));
+  await account.click();
+  await click("退出登录");
   await page.getByLabel("用户名", { exact: true }).fill(username);
   const password = page.getByLabel("密码", { exact: true });
   await password.fill("incorrect");

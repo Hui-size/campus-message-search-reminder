@@ -43,6 +43,25 @@ const activeId = ref(""),
   detailOpen = ref(false),
   expanded = ref(false),
   draftsOpen = ref(!!props.draftCount);
+const readerCollapsed = defineModel<boolean>("readerCollapsed", {
+  default: false,
+});
+const readerLabel = computed(() =>
+  draftsOpen.value && props.draftCount ? "待办建议" : "消息详情",
+);
+const toggleLabel = computed(
+  () => (readerCollapsed.value ? "展开" : "收起") + readerLabel.value,
+);
+function showDrafts() {
+  draftsOpen.value = true;
+  readerCollapsed.value = false;
+  detailOpen.value = true;
+}
+function toggleDrafts() {
+  if (!draftsOpen.value || readerCollapsed.value) return showDrafts();
+  draftsOpen.value = false;
+  detailOpen.value = true;
+}
 function toggleMessage(id: string) {
   selected.value = selected.value.includes(id)
     ? selected.value.filter((item) => item !== id)
@@ -411,8 +430,7 @@ async function review() {
       return;
     }
     emit("review", suggestions, evidence, scope);
-    draftsOpen.value = true;
-    detailOpen.value = true;
+    showDrafts();
   } catch (error) {
     if (!isAbortError(error)) notify(error);
   } finally {
@@ -542,12 +560,11 @@ async function retryImport() {
         <button
           v-if="draftCount"
           class="plain view-drafts"
-          @click="
-            draftsOpen = !draftsOpen;
-            detailOpen = true;
-          "
+          @click="toggleDrafts"
         >
-          {{ draftsOpen ? "返回原文" : "待核对 " + draftCount }}
+          {{
+            draftsOpen && !readerCollapsed ? "返回原文" : "待核对 " + draftCount
+          }}
         </button>
         <button
           class="plain tool extract"
@@ -632,7 +649,11 @@ async function retryImport() {
       <div v-else-if="!rows.length" class="mail-empty">
         <Glyph name="mail" :size="28" />会话暂无消息，请导入聊天记录。
       </div>
-      <div v-else class="mail-grid">
+      <div
+        v-else
+        class="mail-grid"
+        :class="{ 'reader-collapsed': readerCollapsed }"
+      >
         <section class="mail-list">
           <div class="mail-search">
             <div>
@@ -752,14 +773,31 @@ async function retryImport() {
             }}
           </div>
         </section>
-        <section class="mail-reader">
+        <button
+          type="button"
+          class="plain reader-toggle"
+          :aria-label="toggleLabel"
+          :title="toggleLabel"
+          :aria-expanded="!readerCollapsed"
+          aria-controls="message-reader"
+          @click="readerCollapsed = !readerCollapsed"
+        >
+          <Glyph
+            :name="readerCollapsed ? 'panelOpen' : 'panelClose'"
+            :size="18"
+          />
+          <span v-if="readerCollapsed">{{ readerLabel }}</span>
+        </button>
+        <section
+          id="message-reader"
+          class="mail-reader"
+          :aria-label="readerLabel"
+        >
           <div class="reader-title">
             <button class="plain return-list" @click="detailOpen = false">
               <Glyph name="back" :size="16" />列表
             </button>
-            <strong>{{
-              draftsOpen && draftCount ? "待办建议" : "消息详情"
-            }}</strong>
+            <strong>{{ readerLabel }}</strong>
             <template v-if="current && !(draftsOpen && draftCount)">
               <button class="plain" @click="copyBody(current.body)">
                 <Glyph name="copy" :size="15" />复制原文

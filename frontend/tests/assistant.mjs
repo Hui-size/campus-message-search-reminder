@@ -145,6 +145,45 @@ try {
     /软件工程课程群[\s\S]*提交项目报告/,
   );
   assert.deepEqual(sentHeaders, ["allow", "allow", "allow", "allow"]);
+  // Keep refresh() pending after /kbs, exactly when the consent button first appears.
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const documents = /\/api\/documents\?kb_id=/;
+  await page.route(
+    documents,
+    async (route) => {
+      await gate;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const loading = page.waitForRequest(documents);
+  const loaded = page.waitForResponse(documents);
+  try {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await loading;
+    await click("授权云端处理");
+    await page
+      .getByRole("button", { name: "暂不授权" })
+      .waitFor({ timeout: 3000 });
+    await click("暂不授权");
+    await click("授权云端处理");
+    await click("同意并继续");
+    await click("撤销授权");
+    await page.getByRole("button", { name: "授权云端处理" }).waitFor();
+    assert.equal(sentHeaders.length, 4);
+  } finally {
+    release();
+    await loaded;
+  }
+  await page.getByText("2 条消息", { exact: true }).waitFor();
+  await click("授权云端处理");
+  await click("同意并继续");
+  await click("撤销授权");
+  assert.equal(sentHeaders.length, 4);
+  console.log("Consent OK during and after delayed workspace initialization");
   assert.deepEqual(errors, []);
   console.log(
     "Assistant OK: consent, scope, two suggestions, single write, summary export",

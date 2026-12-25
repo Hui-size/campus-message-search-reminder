@@ -87,6 +87,20 @@ let alive = true,
   reportAbort: AbortController | undefined;
 const documentPolls = new Map<string, AbortController>();
 
+// Consent is local to this session and can be requested while workspace data loads.
+const requestingConsent = ref(false);
+async function requestConsent() {
+  if (requestingConsent.value) return;
+  requestingConsent.value = true;
+  try {
+    await authorizeCloud();
+  } catch (error) {
+    notify(error);
+  } finally {
+    requestingConsent.value = false;
+  }
+}
+
 async function run(job: () => Promise<unknown>) {
   if (busy.value) return;
   busy.value = true;
@@ -722,7 +736,12 @@ onBeforeUnmount(() => {
             >
               撤销授权
             </button>
-            <button class="cloud-action" v-else @click="run(authorizeCloud)">
+            <button
+              class="cloud-action"
+              v-else
+              :disabled="requestingConsent"
+              @click="requestConsent"
+            >
               授权云端处理
             </button>
           </p>

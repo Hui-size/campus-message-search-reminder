@@ -36,6 +36,7 @@ import MessageCenter from "./MessageCenter.vue";
 const TaskList = defineAsyncComponent(
   () => import("../components/TaskList.vue"),
 );
+const readerCollapsed = ref(false);
 const props = defineProps<{ kb: string; tab: string; groups: Source[] }>();
 const emit = defineEmits<{
   resolved: [key: string];
@@ -526,6 +527,7 @@ async function save() {
     <MessageCenter
       v-if="tab === '消息中心'"
       v-model:source="activeSource"
+      v-model:reader-collapsed="readerCollapsed"
       @count="(v) => emit('count', v)"
       :kb="kb"
       @changed="emit('changed')"

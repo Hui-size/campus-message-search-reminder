@@ -4,6 +4,7 @@ import { api, type Model, notify } from "../api";
 import type { Reminder } from "../api/inbox";
 import { useSession } from "../stores/session";
 import Glyph from "./Glyph.vue";
+import { ClickOutside as vClickOutside } from "element-plus";
 const props = defineProps<{
   pages: Record<string, string>;
   tab: string;
@@ -30,6 +31,20 @@ const session = useSession(),
   name = ref(""),
   search = ref(false),
   query = ref("");
+const accountOpen = ref(false);
+const accountTrigger = ref<HTMLButtonElement>();
+function closeAccount() {
+  accountOpen.value = false;
+}
+function escapeAccount() {
+  if (!accountOpen.value) return;
+  closeAccount();
+  accountTrigger.value?.focus();
+}
+function leaveAccount(event: FocusEvent) {
+  const account = event.currentTarget as HTMLElement;
+  if (!account.contains(event.relatedTarget as Node | null)) closeAccount();
+}
 const pending = computed(
   () => props.reminders.filter((t) => t.status === "pending").length,
 );
@@ -62,6 +77,7 @@ const results = computed(() => {
 });
 function start() {
   if (props.busy) return;
+  closeAccount();
   query.value = "";
   search.value = true;
 }
@@ -151,27 +167,43 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
         ＋ 新建知识库
       </button>
     </div>
-    <div class="account">
-      <el-dropdown trigger="click" placement="top-start"
-        ><button class="plain">
-          <span class="avatar">{{
-            name.slice(0, 1).toUpperCase() || "我"
-          }}</span
-          >个人账户<Glyph name="more" />
-        </button>
-        <template #dropdown
-          ><el-dropdown-menu
-            ><el-dropdown-item disabled>{{ name }}</el-dropdown-item
-            ><el-dropdown-item
-              @click="
-                session.setToken('');
-                $router.replace('/login');
-              "
-              >退出</el-dropdown-item
-            ></el-dropdown-menu
-          ></template
-        ></el-dropdown
+    <div
+      class="account"
+      v-click-outside="closeAccount"
+      @keydown.esc="escapeAccount"
+      @focusout="leaveAccount"
+    >
+      <button
+        ref="accountTrigger"
+        type="button"
+        class="plain account-trigger"
+        aria-label="个人账户"
+        aria-controls="account-options"
+        :aria-expanded="accountOpen"
+        @click="accountOpen = !accountOpen"
       >
+        <span class="avatar" aria-hidden="true">{{
+          name.slice(0, 1).toUpperCase() || "我"
+        }}</span>
+        个人账户
+        <span class="account-more"><Glyph name="more" /></span>
+      </button>
+      <div v-show="accountOpen" id="account-options" class="account-options">
+        <div class="account-identity">
+          <span>当前账户</span>
+          <strong class="cut" :title="name">{{ name || "个人账户" }}</strong>
+        </div>
+        <button
+          type="button"
+          class="plain sign-out"
+          @click="
+            session.setToken('');
+            $router.replace('/login');
+          "
+        >
+          <Glyph name="logout" :size="16" />退出登录
+        </button>
+      </div>
     </div>
     <el-dialog
       v-model="search"
@@ -200,8 +232,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
             search = false;
           "
         >
-          <span class="cut">{{ r.label }}</span
-          ><span>{{ r.type }}</span>
+          <span class="cut">{{ r.label }}</span><span>{{ r.type }}</span>
         </button>
         <p v-if="!results.length">没有匹配的结果</p>
       </div></el-dialog
