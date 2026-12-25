@@ -2021,6 +2021,397 @@
         }
       }
     },
+    "/api/message-sources/{source_id}": {
+      "patch": {
+        "summary": "重命名会话",
+        "operationId": "rename_source",
+        "parameters": [
+          {
+            "name": "source_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "in": "path"
+          },
+          {
+            "name": "kb_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "重命名会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MessageSource"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "kb_id": "00000000-0000-4000-8000-000000000002",
+                    "name": "软件工程课程群",
+                    "kind": "group",
+                    "timezone": "Asia/Shanghai",
+                    "source_id": "00000000-0000-4000-8000-000000000020",
+                    "user_id": "00000000-0000-4000-8000-000000000001",
+                    "doc_ids": [
+                      "00000000-0000-4000-8000-000000000022"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameSource"
+              },
+              "example": {
+                "name": "项目组"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "删除会话及其全部聊天记录",
+        "operationId": "delete_source",
+        "parameters": [
+          {
+            "name": "source_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "in": "path"
+          },
+          {
+            "name": "kb_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除会话及其全部聊天记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Deleted"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/message-sources/{source_id}/messages": {
+      "delete": {
+        "summary": "清空聊天记录并保留会话",
+        "operationId": "clear_source",
+        "parameters": [
+          {
+            "name": "source_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "in": "path"
+          },
+          {
+            "name": "kb_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "清空聊天记录并保留会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Deleted"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/media-preview": {
+      "post": {
+        "summary": "识别图片文字或转写音视频，最多 20 MiB、音轨最长 5 分钟",
+        "operationId": "post_media_preview",
+        "parameters": [
+          {
+            "name": "ext",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "png",
+                "jpg",
+                "jpeg",
+                "webp",
+                "wav",
+                "mp3",
+                "m4a",
+                "aac",
+                "ogg",
+                "opus",
+                "flac",
+                "amr",
+                "mp4",
+                "mov",
+                "webm",
+                "mkv"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "临时识别结果，不写入会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "text": "请在周五提交课程报告"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/chat-imports": {
       "post": {
         "summary": "导入聊天记录，文本和 UTF-8 TXT 二选一，最多 2 MiB",
@@ -4170,6 +4561,25 @@
             "message_id": "00000000-0000-4000-8000-000000000006",
             "conversation_id": "00000000-0000-4000-8000-000000000005",
             "request_id": "00000000-0000-4000-8000-000000000008"
+          }
+        ]
+      },
+      "RenameSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "examples": [
+          {
+            "name": "项目组"
           }
         ]
       },

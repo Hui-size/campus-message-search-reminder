@@ -130,6 +130,10 @@ class RealRagService:
         checked_ids(key, ("user_id", "kb_id", "doc_id"))
         execute(self.index.delete, key, index=True)
 
+    def delete_batches(self, scope: Scope, ids: list[str]) -> None:
+        checked_ids(scope, ("user_id", "kb_id"))
+        execute(self.index.delete_batches, scope, ids, index=True)
+
     def delete_kb(self, scope: Scope) -> None:
         checked_ids(scope, ("user_id", "kb_id"))
         execute(self.index.delete_kb, scope, index=True)

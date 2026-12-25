@@ -532,6 +532,34 @@
   }
 }
 
+.source-action p {
+  margin: 0 0 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.source-action footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.import-tabs {
+  display: flex;
+  gap: 22px;
+  border-bottom: 1px solid var(--line);
+  margin: 10px 0 14px;
+}
+.import-tabs button.plain {
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
+}
+.import-tabs button.plain:hover,
+.import-tabs button.plain[aria-pressed="true"] {
+  color: var(--text);
+  border-bottom-color: currentColor;
+}
 .mail-import .import-actions {
   margin: 16px 0 0;
 }

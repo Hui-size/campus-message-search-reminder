@@ -15,6 +15,7 @@
 
 ```powershell
 backend/.venv/Scripts/python -m pip install -r backend/requirements.txt -r backend/app/rag/requirements.txt
+backend/.venv/Scripts/python backend/app/media_setup.py
 backend/.venv/Scripts/python -m pip check
 backend/.venv/Scripts/python -c "import secrets; print(secrets.token_hex(32))"
 ```

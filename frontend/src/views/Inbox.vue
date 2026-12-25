@@ -41,6 +41,7 @@ const props = defineProps<{ kb: string; tab: string; groups: Source[] }>();
 const emit = defineEmits<{
   resolved: [key: string];
   changed: [];
+  purged: [id: string, removed: boolean];
   tasks: [];
   sync: [string];
   messages: [];
@@ -300,9 +301,8 @@ function review(suggestions: Suggestion[], rows: ChatRow[], scope: string) {
   );
   filter.value = "all";
 }
-function messageScopeChanged(scope: string) {
-  messageScope.value = scope;
-  if (!queue.value.length || scope === queueScope.value) return;
+function clearSuggestions() {
+  if (!queue.value.length) return;
   const hadActiveDraft = !!activeDraft.value;
   queue.value = [];
   queueScope.value = "";
@@ -312,6 +312,15 @@ function messageScopeChanged(scope: string) {
     conflict.value = undefined;
     open.value = false;
   }
+}
+function messageScopeChanged(scope: string) {
+  messageScope.value = scope;
+  if (scope !== queueScope.value) clearSuggestions();
+}
+function sourcePurged(id: string, removed: boolean) {
+  if (queueScope.value === props.kb + ":" + id) clearSuggestions();
+  void load();
+  emit("purged", id, removed);
 }
 watch(activeSource, (sourceId) => {
   messageScopeChanged(props.kb + ":" + sourceId);
@@ -531,6 +540,7 @@ async function save() {
       @count="(v) => emit('count', v)"
       :kb="kb"
       @changed="emit('changed')"
+      @purged="sourcePurged"
       @review="review"
       :draft-count="queue.length"
     >

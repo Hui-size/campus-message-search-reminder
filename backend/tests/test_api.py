@@ -59,6 +59,7 @@ def test_contract():
 
     call("GET", "auth/me", 401)
     account()
+    call("POST", "media-preview?ext=png", 422, content=b"broken")
     original = client.headers["Authorization"]
     k = call("POST", "kbs", 201, json={"name": "课程"})["kb_id"]
     assert call("GET", "kbs")[0] == call("GET", "kbs/" + k)
@@ -99,6 +100,9 @@ def test_contract():
         "POST", "message-sources", 201, json=dict(kb_id=k, name="课程群", kind="group")
     )
     assert call("GET", "message-sources?kb_id=" + k)[0]["source_id"] == src["source_id"]
+    source_url = "message-sources/" + src["source_id"]
+    kb_query = "?kb_id=" + k
+    assert call("PATCH", source_url + kb_query, json={"name": "新群名"})["name"] == "新群名"
     scope = dict(kb_id=k, source_id=src["source_id"])
     query = "?kb_id=" + k + "&source_id=" + src["source_id"]
     batch = call(
@@ -168,6 +172,8 @@ def test_contract():
     call("DELETE", "documents/" + d)
     chat["mode"] = "local"
     assert "独有样本" not in call("POST", "chat/stream", json=chat)
+    call("DELETE", source_url + "/messages" + kb_query)
+    call("DELETE", source_url + kb_query)
     call("DELETE", "kbs/" + k)
     assert not call("GET", "kbs")
     assert seen == {

@@ -56,6 +56,7 @@
 ```powershell
 python -m venv backend/.venv
 backend/.venv/Scripts/python -m pip install -r backend/requirements.txt
+backend/.venv/Scripts/python backend/app/media_setup.py
 backend/.venv/Scripts/python -B -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
@@ -68,6 +69,23 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 打开 [联调页面](http://127.0.0.1:5173) 或 [Swagger](http://localhost:8000/docs)。先注册测试账号，创建知识库，上传一份 UTF-8 的 Markdown 或 TXT。点击分析，进入问答查看来源，再生成报告并下载 Markdown。后端重启后需重新注册。停止服务在两个终端分别按 Ctrl+C。
+
+**管理群聊与私聊**
+
+在消息中心点击当前会话名称旁的「···」。同名会话请核对确认框中的编号与下拉列表中的编号。
+
+- 重命名会话会同步更新关联的聊天记录文件名，保留原消息和索引。
+- 清空聊天记录会保留会话，可重新导入相同内容。删除会话会同时移除会话本身。两种操作均需确认，且无法撤销。
+- 清理仅针对当前账号、知识库与会话的导入批次、消息、知识块、映射和向量。已保存的待办保留并标记来源失效，相关报告与问答按原有来源删除规则处理。处理中请等导入完成后再操作。
+
+**图片、语音和视频导入**
+
+在「消息中心 → 导入记录 → 图片 / 语音 / 视频」选择文件。核对正文、发送人和北京时间后点击「导入消息」。如果截图里有多人对话，可点击「加入文本一起编辑」，按每行一条的格式拆分。已粘贴文本时合并到草稿后统一导入。识别不自动推断发送人和时间。
+
+- 支持 PNG、JPEG、WebP，最多 1600 万像素且单边不超过 8192。使用 [RapidOCR](https://github.com/RapidAI/RapidOCR) 提取文字。
+- 支持 WAV、MP3、M4A、AAC、AMR、FLAC、OGG、Opus，以及 MP4、MOV、WebM、MKV 的首条音轨。每次一个文件，最大 20 MiB，音轨最多 5 分钟。视频仅转写人声，不提取画面。微信专有 SILK 请先转换为 WAV。
+- 后端 CPU 转写使用 [sherpa-onnx 中文 Paraformer 小模型](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)。本机首次运行安装命令下载约 78 MB，离线安装可在 media_setup.py 后追加已下载的 sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2 路径。脚本校验 SHA-256 并安装至 backend/models/paraformer，Docker 构建时自动安装。更新依赖后重启后端，容器部署需重新构建镜像。
+- 识别接口需要登录，原文件仅在服务端临时处理。只有确认导入后的文本进入消息、检索、待办及报告流程。真实模式下仍需授权发送文字至云端。原消息引用指向校对后的文字，不提供音视频回放。
 
 仅需内存演示时，可单独运行 `docker compose up --build`。它使用另一份编排，重启会丢失演示数据。默认也使用 8080 端口，请先停止持久部署或改用其他端口。
 

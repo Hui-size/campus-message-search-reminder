@@ -7,6 +7,7 @@ import {
   onBeforeUnmount,
   nextTick,
 } from "vue";
+import MediaImport from "../components/MediaImport.vue";
 import Glyph from "../components/Glyph.vue";
 import "./messages.css";
 import { ElMessage, ElDialog } from "element-plus";
@@ -22,6 +23,7 @@ const props = defineProps<{ kb: string; draftCount: number }>();
 const emit = defineEmits<{
   review: [Suggestion[], ChatRow[], string];
   changed: [];
+  purged: [id: string, removed: boolean];
   count: [number];
 }>();
 const source = defineModel<string>("source", { default: "" });
@@ -320,11 +322,22 @@ async function followDocument(
     current.error = e instanceof Error ? e.message : "状态查询中断";
   }
 }
-async function upload(file?: File) {
+const mediaMode = ref(false);
+const mediaKey = ref(0);
+watch(showImport, () => {
+  mediaMode.value = false;
+  mediaKey.value++;
+});
+function appendRecord(record: string) {
+  text.value = [text.value.trimEnd(), record].filter(Boolean).join("\n");
+  mediaMode.value = false;
+  mediaKey.value++;
+}
+async function upload(file?: File, content = text.value) {
   // FormData 的文本字段会把换行扩为 CRLF。以 UTF-8 文件发送，保留粘贴的字节数。
   const payload =
     file ??
-    new File([text.value], "chat.txt", { type: "text/plain;charset=utf-8" });
+    new File([content], "chat.txt", { type: "text/plain;charset=utf-8" });
   if (payload.size > 2 * 1024 * 1024)
     throw new Error("聊天文本最多 2 MiB，请分批导入。");
   const kb = props.kb,
@@ -448,6 +461,57 @@ async function changeSource() {
   text.value = "";
   await refresh();
 }
+type SourceAction = "重命名会话" | "清空聊天记录" | "删除会话";
+const operation = ref<SourceAction>("重命名会话");
+const target = ref<Source>();
+const newName = ref("");
+const managing = ref(false);
+function manage(action: SourceAction) {
+  if (!activeSource.value || busy.value || reviewing.value) return;
+  target.value = activeSource.value;
+  newName.value = activeSource.value.name;
+  operation.value = action;
+  managing.value = true;
+}
+async function submitAction() {
+  const item = target.value;
+  if (
+    !item ||
+    !managing.value ||
+    item.source_id !== source.value ||
+    item.kb_id !== props.kb
+  )
+    return;
+  const id = item.source_id,
+    action = operation.value;
+  const url = "/message-sources/" + id,
+    query = "?kb_id=" + props.kb;
+  if (action === "重命名会话") {
+    const value = newName.value.trim();
+    if (!value || value === item.name) return;
+    const updated = await api<Source>(url + query, "PATCH", { name: value });
+    if (!alive) return;
+    Object.assign(item, updated);
+    if (importJob.value)
+      importJob.value.filename = "聊天记录 · " + updated.name + ".txt";
+    managing.value = false;
+    emit("changed");
+    ElMessage.success("会话已重命名");
+    return;
+  }
+  const remove = action === "删除会话";
+  await api(url + (remove ? "" : "/messages") + query, "DELETE");
+  if (!alive) return;
+  managing.value = false;
+  if (remove) {
+    sources.value = sources.value.filter((s) => s.source_id !== id);
+    source.value = sources.value[0]?.source_id || "";
+    creating.value = sources.value.length === 0;
+  } else item.doc_ids = [];
+  emit("purged", id, remove);
+  await changeSource();
+  ElMessage.success(remove ? "会话已删除" : "聊天记录已清空");
+}
 async function retryImport() {
   const job = importJob.value;
   if (!job) return;
@@ -547,6 +611,36 @@ async function retryImport() {
             </option>
           </select>
         </div>
+        <el-dropdown
+          trigger="click"
+          placement="bottom-start"
+          :disabled="busy || reviewing"
+          @command="manage"
+        >
+          <button
+            class="plain icon-action"
+            aria-label="会话管理"
+            title="会话管理"
+            :disabled="busy || reviewing"
+          >
+            <Glyph name="more" :size="17" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="重命名会话"
+                ><Glyph name="edit" :size="15" />重命名会话</el-dropdown-item
+              >
+              <el-dropdown-item command="清空聊天记录"
+                ><Glyph name="mail" :size="15" />清空聊天记录</el-dropdown-item
+              >
+              <el-dropdown-item divided command="删除会话"
+                ><span class="error-text"
+                  ><Glyph name="trash" :size="15" /> 删除会话</span
+                ></el-dropdown-item
+              >
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <button
           class="plain icon-action"
           aria-label="刷新消息"
@@ -577,6 +671,67 @@ async function retryImport() {
         </button>
       </div>
       <el-dialog
+        v-model="managing"
+        :title="operation"
+        width="440px"
+        destroy-on-close
+        :close-on-click-modal="false"
+        :close-on-press-escape="!busy"
+        :show-close="!busy"
+      >
+        <form
+          v-if="target"
+          class="source-action"
+          @submit.prevent="run(submitAction)"
+        >
+          <p>
+            当前{{ target.kind === "group" ? "群聊" : "私聊" }}「{{
+              target.name
+            }}」 · {{ target.source_id.slice(0, 6) }}
+          </p>
+          <el-input
+            v-if="operation === '重命名会话'"
+            v-model="newName"
+            placeholder="输入新的会话名称"
+            :disabled="busy"
+            maxlength="80"
+            show-word-limit
+          />
+          <template v-else>
+            <p>
+              {{
+                operation === "删除会话"
+                  ? "将删除此会话及全部聊天记录。"
+                  : "将清空全部聊天记录，保留此会话。"
+              }}对应导入批次和检索索引将一并移除。已保存的待办保留，原消息将无法查看。引用这些消息的报告和问答也可能无法查看。
+            </p>
+            <strong class="error-text">此操作无法撤销。</strong>
+          </template>
+          <footer>
+            <el-button :disabled="busy" @click="managing = false"
+              >取消</el-button
+            >
+            <el-button
+              v-if="operation === '重命名会话'"
+              native-type="submit"
+              type="primary"
+              :loading="busy"
+              :disabled="!newName.trim() || newName.trim() === target.name"
+              >保存名称</el-button
+            >
+            <el-button
+              v-else
+              type="danger"
+              native-type="submit"
+              :loading="busy"
+              >{{
+                operation === "删除会话" ? "确认删除会话" : "确认清空记录"
+              }}</el-button
+            >
+          </footer>
+        </form>
+      </el-dialog>
+      <el-dialog
         v-model="showImport"
         title="导入聊天记录"
         width="560px"
@@ -587,31 +742,59 @@ async function retryImport() {
           <p v-if="cloudRag" role="status">
             授权智能处理后，导入时会将聊天正文发送至云端向量服务。
           </p>
-          <p>请仅导入有权使用的脱敏记录。每条一行，时间按北京时间填写。</p>
-          <el-input
-            type="textarea"
-            v-model="text"
-            :rows="6"
-            placeholder="2026-12-21 10:00 | 张老师 | 请提交项目报告。"
-          />
-          <div class="row import-actions">
-            <span>UTF-8 · 最大 2 MiB</span>
-            <el-button
-              type="primary"
-              :disabled="busy || !text.trim()"
-              @click="run(() => upload())"
-              >导入文本</el-button
+          <div class="import-tabs">
+            <button
+              class="plain"
+              :aria-pressed="!mediaMode"
+              :disabled="busy"
+              @click="mediaMode = false"
             >
-            <label class="plain file-trigger">
-              <Glyph name="upload" :size="15" />上传 TXT 文件
-              <input
-                aria-label="上传聊天记录"
-                type="file"
-                accept=".txt"
-                :disabled="busy || !!text"
-                @change="pick"
-            /></label>
+              文本 / TXT
+            </button>
+            <button
+              class="plain"
+              :aria-pressed="mediaMode"
+              :disabled="busy"
+              @click="mediaMode = true"
+            >
+              图片 / 语音 / 视频
+            </button>
           </div>
+          <MediaImport
+            v-show="mediaMode"
+            :key="source + ':' + mediaKey"
+            :busy="busy"
+            :has-draft="!!text.trim()"
+            @append="appendRecord"
+            @save="(record) => run(() => upload(undefined, record))"
+          />
+          <template v-if="!mediaMode">
+            <p>请仅导入有权使用的脱敏记录。每条一行，时间按北京时间填写。</p>
+            <el-input
+              type="textarea"
+              v-model="text"
+              :rows="6"
+              placeholder="2026-12-21 10:00 | 张老师 | 请提交项目报告。"
+            />
+            <div class="row import-actions">
+              <span>UTF-8 · 最大 2 MiB</span>
+              <el-button
+                type="primary"
+                :disabled="busy || !text.trim()"
+                @click="run(() => upload())"
+                >导入文本</el-button
+              >
+              <label class="plain file-trigger">
+                <Glyph name="upload" :size="15" />上传 TXT 文件
+                <input
+                  aria-label="上传聊天记录"
+                  type="file"
+                  accept=".txt"
+                  :disabled="busy || !!text"
+                  @change="pick"
+              /></label>
+            </div>
+          </template>
         </div>
       </el-dialog>
       <div v-if="importJob" class="import-status" role="status">

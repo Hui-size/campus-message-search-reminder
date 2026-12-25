@@ -283,6 +283,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/message-sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除会话及其全部聊天记录 */
+        delete: operations["delete_source"];
+        options?: never;
+        head?: never;
+        /** 重命名会话 */
+        patch: operations["rename_source"];
+        trace?: never;
+    };
+    "/api/message-sources/{source_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 清空聊天记录并保留会话 */
+        delete: operations["clear_source"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 识别图片文字或转写音视频，最多 20 MiB、音轨最长 5 分钟 */
+        post: operations["post_media_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat-imports": {
         parameters: {
             query?: never;
@@ -930,6 +982,14 @@ export interface components {
             conversation_id: string;
             /** Format: uuid */
             request_id: string;
+        };
+        /**
+         * @example {
+         *       "name": "项目组"
+         *     }
+         */
+        RenameSource: {
+            name: string;
         };
         /**
          * @example {
@@ -2776,6 +2836,255 @@ export interface operations {
                         /** Format: uuid */
                         request_id: string;
                         data: components["schemas"]["MessageSource"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete_source: {
+        parameters: {
+            query: {
+                kb_id: string;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除会话及其全部聊天记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "deleted": true
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Deleted"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    rename_source: {
+        parameters: {
+            query: {
+                kb_id: string;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "项目组"
+                 *     }
+                 */
+                "application/json": components["schemas"]["RenameSource"];
+            };
+        };
+        responses: {
+            /** @description 重命名会话 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "kb_id": "00000000-0000-4000-8000-000000000002",
+                     *         "name": "软件工程课程群",
+                     *         "kind": "group",
+                     *         "timezone": "Asia/Shanghai",
+                     *         "source_id": "00000000-0000-4000-8000-000000000020",
+                     *         "user_id": "00000000-0000-4000-8000-000000000001",
+                     *         "doc_ids": [
+                     *           "00000000-0000-4000-8000-000000000022"
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["MessageSource"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    clear_source: {
+        parameters: {
+            query: {
+                kb_id: string;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 清空聊天记录并保留会话 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "deleted": true
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Deleted"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post_media_preview: {
+        parameters: {
+            query: {
+                ext: "png" | "jpg" | "jpeg" | "webp" | "wav" | "mp3" | "m4a" | "aac" | "ogg" | "opus" | "flac" | "amr" | "mp4" | "mov" | "webm" | "mkv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description 临时识别结果，不写入会话 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "text": "请在周五提交课程报告"
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: {
+                            text: string;
+                        };
                     };
                 };
             };

@@ -83,6 +83,12 @@ class MilvusIndex:
         condition = owner(key) + " and doc_id == " + literal(key["doc_id"])
         self._delete(condition)
 
+    def delete_batches(self, scope, ids):
+        if not ids:
+            return
+        selected = ", ".join(literal(doc_id) for doc_id in ids)
+        self._delete(owner(scope) + f" and doc_id in [{selected}]")
+
     def delete_kb(self, scope):
         self._delete(owner(scope))
 

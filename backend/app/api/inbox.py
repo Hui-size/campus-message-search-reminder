@@ -7,6 +7,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import AwareDatetime
 
+from app.api.media import preview
+from app.api.source_actions import register_source_actions
 from app.api.chat_import import ChatImport, chat_form
 from app.api.routes import auth, body, listing, ok, run_index
 from app.db.memory import require
@@ -35,6 +37,9 @@ async def sources(kb_id: UUID, w=auth):
             batches[source_id].append(doc_id)
     return ok([dict(group, doc_ids=batches[group["source_id"]]) for group in groups])
 
+
+register_source_actions(router, auth, body, ok, persistent=False)
+router.add_api_route("/media-preview", preview, methods=["POST"], dependencies=[auth])
 
 @router.post("/chat-imports", status_code=202)
 async def upload(w=auth, form: ChatImport = Depends(chat_form)):

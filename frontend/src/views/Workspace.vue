@@ -163,6 +163,19 @@ function scopeChanged() {
   clearConversation();
 }
 
+async function sourcePurged(id: string, removed: boolean) {
+  if (analysis.value?.source_id === id) analysis.value = undefined;
+  if (reportSource.value === id) {
+    stopReports();
+    reportAnalysis.value = undefined;
+  }
+  if (group.value === id) {
+    if (removed) group.value = "";
+    resetScope();
+  }
+  await load();
+  if (cid.value && !asking.value) await history();
+}
 async function reloadWorkspace() {
   await Promise.all([load(), inbox.value?.load()]);
 }
@@ -757,6 +770,7 @@ onBeforeUnmount(() => {
             :kb="session.kb"
             :tab="tab"
             @changed="run(load)"
+            @purged="sourcePurged"
             @tasks="
               tab = '待办';
               input = '';

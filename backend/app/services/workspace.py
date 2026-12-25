@@ -1,7 +1,7 @@
 from app.agent.workflow import AgentService
 from app.contracts import ContractError
 from app.core.config import now
-from app.db.memory import MemoryRepository
+from app.db.memory import MemoryRepository, require
 from app.documents.pipeline import DocumentService
 from app.rag.qa import RagService
 from app.services.inbox import Inbox
@@ -54,6 +54,38 @@ class Workspace:
         except ContractError as e:
             doc.update(status="failed", error_code=e.code, error_message=e.message)
         doc.update(updated_at=now())
+
+    def _source_docs(self, kb, source):
+        self.inbox.source(kb, source)
+        docs = [key for key, (sid, _) in self.inbox.batches.items() if sid == source]
+        for key in docs:
+            row = self.repo.docs[key]
+            require(row["kb_id"] == kb)
+            require(row["status"] in ("ready", "failed"), "BUSY", "聊天记录处理中，请稍后再试")
+        return docs
+
+    def rename_source(self, kb, source, name):
+        docs = self._source_docs(kb, source)
+        group = self.inbox.sources[source]
+        group["name"] = name
+        for key in docs:
+            self.repo.docs[key].update(filename=f"聊天记录 · {name}.txt", updated_at=now())
+        ids = set(docs)
+        for chunk in self.inbox.indices.values():
+            if chunk["doc_id"] in ids:
+                chunk["source"] = name
+        return dict(group, doc_ids=docs)
+
+    def purge_source(self, kb, source, drop):
+        docs = self._source_docs(kb, source)
+        for key in docs:
+            self.rag.delete_document(self.repo.key(key))
+        for key in docs:
+            self.inbox.remove(key)
+            del self.repo.docs[key]
+        if drop:
+            del self.inbox.sources[source]
+        return {"deleted": True}
 
     def remove(self, doc_id):
         if doc_id in self.inbox.batches:

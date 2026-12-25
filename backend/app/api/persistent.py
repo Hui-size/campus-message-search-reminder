@@ -19,6 +19,8 @@ from fastapi.responses import StreamingResponse
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import AwareDatetime
 
+from app.api.media import preview
+from app.api.source_actions import register_source_actions
 from app.api.chat_import import ChatImport, chat_form
 from app.contracts import ContractError
 from app.core.config import SPEC, uid
@@ -339,6 +341,9 @@ def create_router(
     @router.get("/message-sources")
     async def sources(kb_id: UUID, w=protected):
         return ok(w.list_sources(str(kb_id)))
+
+    register_source_actions(router, protected, body, ok, persistent=True)
+    router.add_api_route("/media-preview", preview, methods=["POST"], dependencies=[protected])
 
     @router.post("/chat-imports", dependencies=[Depends(cloud_consent)], status_code=202)
     async def import_chat(

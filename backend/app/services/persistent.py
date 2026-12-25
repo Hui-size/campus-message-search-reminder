@@ -600,6 +600,51 @@ class PersistentWorkspace:
                 )
         return result
 
+    def _lock_source(self, connection, kb_id, source_id):
+        # SQLite already uses BEGIN IMMEDIATE. On MySQL serialize with imports.
+        self._kb(connection, kb_id, lock=True)
+        group = self._source(connection, kb_id, source_id)
+        scope = dict(user_id=self.user["user_id"], kb_id=kb_id, source_id=source_id)
+        rows = connection.execute(
+            select(documents.c.doc_id, documents.c.status)
+            .filter_by(**scope).with_for_update()
+        ).all()
+        require(all(row.status in ("ready", "failed") for row in rows),
+                "BUSY", "聊天记录处理中，请稍后再试")
+        return group, scope, [row.doc_id for row in rows]
+
+    def rename_source(self, kb_id, source_id, name):
+        with self.db.write() as connection:
+            group, scope, ids = self._lock_source(connection, kb_id, source_id)
+            connection.execute(update(message_sources).filter_by(**scope).values(name=name))
+            connection.execute(
+                update(documents).filter_by(**scope)
+                .values(filename=f"聊天记录 · {name}.txt", updated_at=_utc_now())
+            )
+            return dict(scope, name=name, kind=group["kind"], timezone=group["timezone"], doc_ids=ids)
+
+    def purge_source(self, kb_id, source_id, drop):
+        with self.db.write() as connection:
+            _, scope, ids = self._lock_source(connection, kb_id, source_id)
+            owner = dict(user_id=scope["user_id"], kb_id=kb_id)
+            if ids:
+                # Keep the SQL rows on index errors so the same operation can be retried.
+                if self.db.settings.rag_mode == "real":
+                    self.rag.delete_batches(owner, ids)
+                else:
+                    for doc_id in ids:
+                        self.rag.delete_document(dict(owner, doc_id=doc_id))
+                batches = select(documents.c.doc_id).filter_by(**scope)
+                for table in (chunk_messages, chunks):
+                    connection.execute(
+                        delete(table).filter_by(**owner).where(table.c.doc_id.in_(batches))
+                    )
+                connection.execute(delete(chat_messages).filter_by(**scope))
+                connection.execute(delete(documents).filter_by(**scope))
+            if drop:
+                connection.execute(delete(message_sources).filter_by(**scope))
+        return {"deleted": True}
+
     # ------------------------------------------------------------------ chat
     def import_chat(
         self, kb_id: str, source_id: str, text: str, *, process: bool = True
@@ -641,7 +686,9 @@ class PersistentWorkspace:
             chunk["created_at"] = created
         try:
             with self.db.write() as connection:
-                self._source(connection, kb_id, source_id)
+                self._kb(connection, kb_id, lock=True)
+                current = self._source(connection, kb_id, source_id)
+                doc["filename"] = f"聊天记录 · {current['name']}.txt"
                 connection.execute(documents.insert().values(**doc))
                 connection.execute(chat_messages.insert(), msg_rows)
                 if chunk_rows:
