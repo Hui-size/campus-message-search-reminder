@@ -34,3 +34,4 @@ vectorstore/
 .DS_Store
 Thumbs.db
 ~$*
+/backups/

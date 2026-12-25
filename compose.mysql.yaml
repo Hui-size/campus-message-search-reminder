@@ -19,7 +19,9 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - mysqladmin ping -h 127.0.0.1 -u root -p"$${MYSQL_ROOT_PASSWORD}" --silent
+        - >-
+          MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1
+          -u "$${MYSQL_USER}" "$${MYSQL_DATABASE}" -e "SELECT 1 FROM reminders LIMIT 1"
       interval: 5s
       timeout: 5s
       retries: 30
@@ -43,6 +45,8 @@ services:
       MILVUS_URI: ${MILVUS_URI:-http://host.docker.internal:19530}
       MILVUS_COLLECTION: ${MILVUS_COLLECTION:-msks_chunks_v1}
       RERANKER_PATH: /models
+      HF_HUB_OFFLINE: "1"
+      CUDA_VISIBLE_DEVICES: "-1"
       OMP_NUM_THREADS: ${OMP_NUM_THREADS:-2}
       MKL_NUM_THREADS: ${MKL_NUM_THREADS:-2}
       PARATERA_API_KEY: ${PARATERA_API_KEY:-}
@@ -68,11 +72,11 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"
-      interval: 10s
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"
+      interval: 5s
       timeout: 5s
-      retries: 12
-      start_period: 10s
+      retries: 36
+      start_period: 20s
 
   frontend:
     build:
@@ -84,6 +88,23 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz && wget -q -O /dev/null http://127.0.0.1/"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  maintenance:
+    image: mysql:8.4
+    profiles: ["maintenance"]
+    entrypoint: ["/bin/sh", "/opt/transfer.sh"]
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-msks}
+      MYSQL_USER: ${MYSQL_USER:-msks_app}
+      MYSQL_PWD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
+    volumes:
+      - attachment-data:/storage
+      - ./deploy/transfer.sh:/opt/transfer.sh:ro
 
 volumes:
   mysql-data:

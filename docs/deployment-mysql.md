@@ -1,6 +1,6 @@
-# 持久后端部署与回退（MySQL 8.4）
+# 校园工作空间部署与数据恢复
 
-本文对应 `feature/backend`。默认 `APP_MODE=mock` 保持原样；持久后端新增 `mysql` 与仅用于本机自动化验证的 `sqlite` 两种模式。所有持久写入都经过同一套 SQLAlchemy 事务代码，MySQL 部署不使用 `create_all`。
+默认部署适用于桌面端单机使用。项目入口为 [campus.cmd](../campus.cmd)，命令实现见 [campus.ps1](../campus.ps1)。测试范围见[第八步验收记录](qa/stage-8-deployment.md)。
 
 ## 1. 运行模式
 
@@ -14,33 +14,36 @@
 
 `STORAGE_DIR` 是普通附件原始字节的私有目录，默认 `backend/var/storage`。数据库不保存聊天记录以外的上传原件；备份或迁移时必须把 MySQL 与 `STORAGE_DIR` 作为一组处理。聊天原消息、分块、映射、待办、AI 对话与报告均在数据库中。
 
-## 2. 空库首次部署
+## 2. 首次部署
 
-要求 Docker Engine 与 Compose v2；本机无需安装 Python、MySQL 或 Node。默认编排使用离线确定性检索，不安装真实 RAG 的可选依赖。
+### Windows 桌面端
 
-```powershell
-Copy-Item .env.mysql.example .env.mysql
-```
+1. 启动 Docker Desktop，确认已切换至 Linux 容器。首次构建需访问 Docker Hub、PyPI 和 npm。本机无需另装 Python、MySQL 或 Node。
+2. 将完整交付包解压到独立目录。双击根目录的 `campus.cmd`，服务就绪后会打开浏览器。也可以在该目录打开 PowerShell，执行下方命令。
+3. 首次启动生成独立随机密码和会话密钥，保存在本机 `.env.mysql`。已有配置会保留。如果项目卷已存在而配置丢失，请找回原文件。
+4. 看到 `Ready at` 后打开 [校园工作空间](http://127.0.0.1:8080/)，输入用户名和密码，点“注册并进入”。创建知识库和群聊，导入 [自制消息](../tests/chat-demo.txt)。进入智能问答选择群聊，输入“总结群聊，列出任务并整理成待办”。手动确认后才会创建待办。
+5. 正常停止后再启动，使用原账号登录，检查历史消息和待办。默认使用 MySQL 持久化，`RAG_MODE=mock` 只表示使用规则和模拟检索，不产生云端模型费用。
 
-编辑被忽略的 `.env.mysql`，为 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`、`SESSION_SECRET` 分别填入独立随机值。建议密码使用 24 字节随机数的十六进制表示，避免连接串转义问题：
+| 用途 | 在项目根目录执行 |
+|---|---|
+| 首次启动或代码更新 | `.\campus.cmd start` |
+| 查看服务和健康状态 | `.\campus.cmd status` |
+| 停止并保留数据 | `.\campus.cmd stop` |
+| 使用已有镜像重启 | `.\campus.cmd start -NoBuild` |
 
-```powershell
-$bytes = [byte[]]::new(24)
-[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-[Convert]::ToHexString($bytes).ToLowerInvariant()
-```
+首次如需改端口，先运行 `.\campus.cmd init -Port 8090`，之后执行 `.\campus.cmd start`。已有配置请修改 `WEB_PORT` 再启动。Shell 中的同名环境变量优先于配置文件。请单独保管配置，切勿把它与项目一起发送。已有卷的密码应在数据库内同步更改，单改文件不会改库内密码。
 
-生成三次，不要复用。先只检查展开后的配置，确认没有报缺少变量：
+默认 Compose 项目 `msks-mysql` 仅通过 Nginx 向本机发布一个端口。后端、数据库均在私有网络。Nginx 保留 SSE 非缓冲代理，后端容器重建后会重新解析服务地址。MySQL 空卷首次自动执行 `docs/contracts/schema.sql`，建立 11 张业务表，使用 UTC 和 utf8mb4。MySQL 用应用账号检查待办表，后端启动核对全部表和字段。[健康检查](http://127.0.0.1:8080/healthz) 检查数据库可读性及附件目录权限，不调用模型。前端还会检查首页和代理。
 
-```powershell
+### 其他平台手工部署
+
+使用 Docker Compose v2 或更高版本。将 `.env.mysql.example` 复制为 `.env.mysql`，分别把数据库密码、管理员密码和会话密钥替换成独立随机值。可分别运行 `openssl rand -hex 32` 生成。不要直接使用模板值。
+
+```sh
 docker compose --env-file .env.mysql -f compose.mysql.yaml config --quiet
-docker compose --env-file .env.mysql -f compose.mysql.yaml up -d --build
+docker compose --env-file .env.mysql -f compose.mysql.yaml up -d --build --wait --wait-timeout 300
 docker compose --env-file .env.mysql -f compose.mysql.yaml ps
 ```
-
-MySQL 容器的首次空卷会执行 `docs/contracts/schema.sql`（已包含 003 的 `messages.filters`）。`mysql-data` 只挂内部网络；`attachment-data` 只挂后端；浏览器只访问绑定 `127.0.0.1:${WEB_PORT}` 的 Nginx。Nginx 对 `/api/` 关闭请求/响应缓冲并保留 180 秒读取超时，SSE 不会整段缓冲。
-
-打开 `http://127.0.0.1:8080`，用合成账号完成注册、创建库、导入、确认、重启后端后再登录验证。后端健康检查请求静态 OpenAPI，不返回数据库或密钥；真正的数据库可用性由启动校验与业务请求验证。
 
 ### 2.1 可选接入真实 RAG
 
@@ -57,14 +60,14 @@ RAG_MODE=real
 INSTALL_RAG=1
 MILVUS_URI=http://host.docker.internal:19530
 MILVUS_COLLECTION=campus_messages_real_v1
-RERANKER_DIR=C:/private-models/bge-reranker-base
+RERANKER_DIR=F:/private-models/bge-reranker-base
 PARATERA_API_KEY=replace-with-private-key
 PARATERA_BASE_URL=replace-with-openai-compatible-base-url
 EMBEDDING_MODEL=GLM-Embedding-3
 DEEPSEEK_MODEL=DeepSeek-V4.1-Flash
 ```
 
-`INSTALL_RAG=1` 会让镜像在构建时安装 `backend/app/rag/requirements.txt`，体积和构建时间都会明显增加；设为 `0` 时仍只有基础依赖。修改依赖或真实开关后要重新 `up -d --build`。首次启动还会校验 Milvus 集合结构并加载 CPU 重排模型，应等待后端健康后再打开页面；`GET /api/kbs` 的 `X-RAG-Mode` 应为 `real`。
+`INSTALL_RAG=1` 会让镜像在构建时安装 `backend/app/rag/requirements.txt`，体积和构建时间都会明显增加；设为 `0` 时仍只有基础依赖。修改依赖或真实开关后要重新 `up -d --build`。容器采用 CPU 重排，不需要 GPU。首次启动还会校验 Milvus 集合结构并加载 CPU 重排模型，应等待后端健康后再打开页面；`GET /api/kbs` 的 `X-RAG-Mode` 应为 `real`。
 
 真实模式在导入时调用 Embedding 并写入向量，问答时调用查询嵌入、重排与流式生成，因此需要付费授权。Milvus、本地模型或云端任一项不可用时，启动或业务请求必须显式失败，不能伪装成已使用真实模型；修复后对失败批次执行重试。具体验收步骤、费用边界与故障表现见 [真实检索与问答](real-rag.md)。
 
@@ -94,22 +97,42 @@ Get-Content backend/migrations/003_message_filters.sql -Raw -Encoding UTF8 |
 
 后台失败会保存为 `failed` 及脱敏的 `error_code/error_message`；重试复用原批次、原消息和稳定分块 ID。进程退出后启动时把遗留的 `pending/parsing/indexing` 标为 `failed + INTERRUPTED`，调用者明确看到失败并决定重试，不会把半批数据当成功结果。该恢复步骤与单后端进程部署匹配；若以后扩展多 worker，应先将索引任务迁移到带租约的独立队列。
 
-## 5. 备份、升级与回退
+## 5. 备份和恢复
 
-升级代码前同时备份数据库卷与附件卷，并记录当前镜像/提交。命名卷前缀来自 Compose 项目名 `msks-mysql`。不要在仍运行时只复制其中一个。
-
-```powershell
-docker compose --env-file .env.mysql -f compose.mysql.yaml stop frontend backend
-docker compose --env-file .env.mysql -f compose.mysql.yaml exec -T mysql sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers "$MYSQL_DATABASE"' > backup.sql
-```
-
-随后按组织使用的卷备份方式保存 `msks-mysql_attachment-data`。恢复时先恢复 MySQL 与附件卷，再启动同一提交的镜像；升级 003 后旧应用可以忽略新增可空列，因此代码回退不必删列。不要用 `down -v` 回退，它会删除私有数据卷。若已产生不兼容的新写入，应先停写、保存增量并评估恢复点。
-
-常规停止保留数据：
+等待导入任务结束，并请用户暂停写入。运行备份会短暂停止网页和后端，完成后恢复运行。请选择尚不存在的目录。
 
 ```powershell
-docker compose --env-file .env.mysql -f compose.mysql.yaml down
+.\campus.cmd backup -BackupDir ".\backups\before-update"
 ```
+
+保存 `data.sql`、`attachments.tar.gz` 和 `SHA256SUMS`。SQL 保存业务数据，附件包保存原始文件，校验清单用于发现文件损坏。备份含私有消息及账号数据，应限制访问并与代码包分开保管。保留同版本源码与独立保管的私有配置。
+
+**恢复到新实例**　仅从可信来源、相同数据库结构的备份恢复。指定新的项目名、私有配置文件和空闲端口。以下命令不会覆盖 8080 上的原部署。
+
+```powershell
+.\campus.cmd restore -ProjectName campus-check -EnvFile .env.check -Port 8090 -BackupDir ".\backups\before-update"
+.\campus.cmd status -ProjectName campus-check -EnvFile .env.check
+```
+
+脚本拒绝向已有项目卷恢复。新实例建表后会核对校验清单、确认表及附件目录为空，再导入 SQL 和附件并恢复访问权限。在 [恢复实例](http://127.0.0.1:8090/) 用原账号登录，检查消息、待办、问答和附件。验收后执行 `.\campus.cmd stop -ProjectName campus-check -EnvFile .env.check`。若恢复中断，保留原实例，排查后换新项目名重试。切换前请核对备份时间之后的新增数据。不要用删除卷的方式回退。
+
+**真实检索模式**　该备份不含 Milvus、私有配置和模型权重。请在停止业务写入期间另外对 Milvus 集合做一致性备份，直至两份备份完成再开放访问。恢复副本应连接独立恢复的集合，核对模型和向量维度。不要让多个可写实例共用集合。规则模式的存量数据不会因切换模式而自动生成向量索引。
+
+### 常见问题
+
+| 现象 | 检查方式 |
+|---|---|
+| 无法连接 Docker | 等 `docker version` 同时显示客户端和服务端信息 |
+| 端口被占用 | 更改私有配置中的 `WEB_PORT` 并重启 |
+| 初始化失败或网页返回 503 | 检查下方日志，确认建表完整、卷可写、连接配置和初始化一致 |
+| 原账号和数据不见了 | 检查项目名和端口，避免误开内存演示或恢复副本 |
+| 镜像下载失败 | 检查网络后重新执行 `start`，保留现有数据卷 |
+
+```powershell
+docker compose --env-file .env.mysql -f compose.mysql.yaml logs --tail 60 mysql backend frontend
+```
+
+分享日志前请脱敏。不要分享展开后的 Compose 配置或容器环境变量。
 
 ## 6. 无 Docker 的本机持久复验
 
@@ -129,4 +152,4 @@ backend/.venv/Scripts/python -B -m uvicorn app.main:app --app-dir backend --host
 
 `create_app(settings=..., rag_factory=...)` 可注入实现现有 `RAG` 协议的对象。持久模式的 `RAG_MODE=mock` 仍由数据库授权范围驱动确定性本地检索；`RAG_MODE=real` 由 `RagRuntime` 在生命周期内显式装配 Milvus、并行云模型和共享 CPU 重排器，失败时关闭资源并拒绝启动，不回退到本地模拟。自定义向量或模型适配器仍须遵守 `ChatReader.select/candidates`，在确认和报告读取时重新检查来源。
 
-仓库的离线生命周期测试用替身证明真实工厂、共享连接、授权检索、稳定分块重试、向量删除与错误脱敏；真实付费模型和 Nginx/Docker 运行态必须按 `docs/real-rag.md` 与上面的独立环境清单复验。没有密钥的本机结果不能冒充模型准确率或真实部署。
+本次 Docker、Nginx、MySQL 与可选真实检索镜像的验证范围见[部署验收记录](qa/stage-8-deployment.md)。如需验证模型回答质量，请使用[真实检索操作说明](real-rag.md)和独立授权的测试资料。
