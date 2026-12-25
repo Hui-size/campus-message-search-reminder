@@ -1,13 +1,41 @@
 import axios from "axios";
 import { ref } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useSession } from "../stores/session";
 import { readStream } from "./sse";
 import type { components } from "./schema";
 export type Model = components["schemas"];
 const http = axios.create({ baseURL: "/api" });
 export const cloudRag = ref(false);
-const headers = () => ({ Authorization: "Bearer " + useSession().token });
+function headers(): Record<string, string> {
+  const session = useSession();
+  const values: Record<string, string> = {
+    Authorization: "Bearer " + session.token,
+  };
+  if (cloudRag.value && session.cloudAllowed)
+    values["X-Cloud-Consent"] = "allow";
+  return values;
+}
+export async function authorizeCloud() {
+  const session = useSession(),
+    token = session.token;
+  if (!cloudRag.value || session.cloudAllowed) return;
+  try {
+    await ElMessageBox.confirm(
+      "导入会将正文发送至云端向量服务。问答、待办、摘要及报告可能将问题、近期对话、所选消息、资料摘录与主题发送至云端模型。请仅使用获授权的脱敏资料。同意后适用于本标签页内所有知识库，刷新或退出后失效。撤销仅阻止后续请求，无法收回已发送的数据。",
+      "云端数据授权",
+      {
+        confirmButtonText: "同意并继续",
+        cancelButtonText: "暂不授权",
+        closeOnClickModal: false,
+      },
+    );
+  } catch {
+    throw new DOMException("未授权，本次操作已取消", "AbortError");
+  }
+  if (session.token !== token) throw Error("登录状态已变化，请重试");
+  session.cloudAllowed = true;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -67,15 +95,22 @@ export async function api<T>(
   data?: unknown,
   options: ApiOptions = {},
 ): Promise<T> {
-  return (
-    await http.request({ url, method, data, signal: options.signal })
-  ).data.data;
+  if (
+    method.toUpperCase() === "POST" &&
+    /^\/(documents(?:\/[^/]+\/retry)?|chat-imports|analyze|reports|task-suggestions)$/.test(
+      url,
+    )
+  )
+    await authorizeCloud();
+  return (await http.request({ url, method, data, signal: options.signal }))
+    .data.data;
 }
 export async function ask(
   input: Model["ChatInput"],
   receive: Parameters<typeof readStream>[1],
   signal?: AbortSignal,
 ) {
+  await authorizeCloud();
   const r = await fetch("/api/chat/stream", {
     method: "POST",
     headers: { ...headers(), "Content-Type": "application/json" },

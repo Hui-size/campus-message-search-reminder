@@ -1768,7 +1768,10 @@ export interface operations {
     post_documents: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 真实模式须在用户同意后传 allow，缺失或无效返回 403。 */
+                "X-Cloud-Consent"?: "allow";
+            };
             path?: never;
             cookie?: never;
         };
@@ -1958,7 +1961,10 @@ export interface operations {
     post_documents_doc_id_retry: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 真实模式须在用户同意后传 allow，缺失或无效返回 403。 */
+                "X-Cloud-Consent"?: "allow";
+            };
             path: {
                 doc_id: string;
             };
@@ -2245,7 +2251,10 @@ export interface operations {
     post_chat_stream: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 真实模式须在用户同意后传 allow，缺失或无效返回 403。 */
+                "X-Cloud-Consent"?: "allow";
+            };
             path?: never;
             cookie?: never;
         };
@@ -2303,7 +2312,10 @@ export interface operations {
     post_analyze: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 真实模式须在用户同意后传 allow，缺失或无效返回 403。 */
+                "X-Cloud-Consent"?: "allow";
+            };
             path?: never;
             cookie?: never;
         };
@@ -2448,7 +2460,10 @@ export interface operations {
     post_reports: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 真实模式须在用户同意后传 allow，缺失或无效返回 403。 */
+                "X-Cloud-Consent"?: "allow";
+            };
             path?: never;
             cookie?: never;
         };
@@ -2785,7 +2800,10 @@ export interface operations {
     importChat: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 真实模式须在用户同意后传 allow，缺失或无效返回 403。 */
+                "X-Cloud-Consent"?: "allow";
+            };
             path?: never;
             cookie?: never;
         };
@@ -3000,7 +3018,10 @@ export interface operations {
     suggestTasks: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 真实模式须在用户同意后传 allow，缺失或无效返回 403。 */
+                "X-Cloud-Consent"?: "allow";
+            };
             path?: never;
             cookie?: never;
         };

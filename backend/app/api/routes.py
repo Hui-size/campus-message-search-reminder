@@ -320,8 +320,9 @@ async def stream(data=body("ChatInput"), w=auth):
                 for pair in valid[-3:]
                 for m in pair
             ]
+            tools = {}
             evidence, stream_parts = await prepare_answer(
-                w, w.inbox, scope, q, recent, filters, mode
+                w, w.inbox, scope, q, recent, filters, mode, tools
             )
             answer = ""
             async for part in stream_parts:
@@ -352,6 +353,8 @@ async def stream(data=body("ChatInput"), w=auth):
                 w.turn_filters[pair[-1]["message_id"]] = filters
             history.extend(pair)
             w.repo.chats[c]["updated_at"] = now()
+            if tools:
+                yield event("tools", tools)
             yield event(
                 "done",
                 dict(

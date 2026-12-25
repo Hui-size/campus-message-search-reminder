@@ -581,7 +581,20 @@
       "post": {
         "summary": "上传单个文件",
         "operationId": "post_documents",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "真实模式须在用户同意后传 allow，缺失或无效返回 403。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          }
+        ],
         "responses": {
           "202": {
             "description": "上传单个文件",
@@ -933,6 +946,18 @@
         "summary": "重试处理失败的文档",
         "operationId": "post_documents_doc_id_retry",
         "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "真实模式须在用户同意后传 allow，缺失或无效返回 403。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          },
           {
             "name": "doc_id",
             "in": "path",
@@ -1307,7 +1332,20 @@
       "post": {
         "summary": "流式问答",
         "operationId": "post_chat_stream",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "真实模式须在用户同意后传 allow，缺失或无效返回 403。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "流式问答",
@@ -1358,7 +1396,20 @@
       "post": {
         "summary": "指定文档摘要和关键信息",
         "operationId": "post_analyze",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "真实模式须在用户同意后传 allow，缺失或无效返回 403。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "指定文档摘要和关键信息",
@@ -1447,7 +1498,20 @@
       "post": {
         "summary": "生成报告",
         "operationId": "post_reports",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "真实模式须在用户同意后传 allow，缺失或无效返回 403。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": "生成报告",
@@ -1961,7 +2025,20 @@
       "post": {
         "summary": "导入聊天记录，文本和 UTF-8 TXT 二选一，最多 2 MiB",
         "operationId": "importChat",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "真实模式须在用户同意后传 allow，缺失或无效返回 403。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          }
+        ],
         "responses": {
           "202": {
             "description": "导入聊天记录，文本和 UTF-8 TXT 二选一，最多 2 MiB",
@@ -2329,7 +2406,20 @@
       "post": {
         "summary": "生成只读待办建议",
         "operationId": "suggestTasks",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "真实模式须在用户同意后传 allow，缺失或无效返回 403。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "生成只读待办建议",
@@ -4920,6 +5010,14 @@
     },
     "sources": {
       "$ref": "#/components/schemas/Sources"
+    },
+    "tools": {
+      "type": "object",
+      "required": ["suggestions", "rows"],
+      "properties": {
+        "suggestions": {"type": "array", "items": {"$ref": "#/components/schemas/Suggestion"}},
+        "rows": {"type": "array", "items": {"$ref": "#/components/schemas/ChatMessage"}}
+      }
     },
     "done": {
       "$ref": "#/components/schemas/Done"

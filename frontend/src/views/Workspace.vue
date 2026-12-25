@@ -8,7 +8,16 @@ import {
 } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useSession } from "../stores/session";
-import { api, ask, cloudRag, download, notify, type Model } from "../api";
+import { createTaskDraft, type TaskDraft } from "../domain/tasks";
+import {
+  api,
+  ask,
+  authorizeCloud,
+  cloudRag,
+  download,
+  notify,
+  type Model,
+} from "../api";
 import { isAbortError, waitForDocument } from "../api/polling";
 import { shanghai, type Source } from "../api/inbox";
 import CampusNav from "../components/CampusNav.vue";
@@ -90,7 +99,13 @@ async function run(job: () => Promise<unknown>) {
   }
 }
 
+const toolTurn = ref<{ id: string; drafts: TaskDraft[] }>();
+function resolved(key: string) {
+  if (toolTurn.value)
+    toolTurn.value.drafts = toolTurn.value.drafts.filter((d) => d.key !== key);
+}
 function stopConversation() {
+  toolTurn.value = undefined;
   asking.value = "";
   askSerial++;
   askAbort?.abort();
@@ -463,6 +478,36 @@ async function submit() {
   if (!question) return;
   if (tab.value !== "问答") return;
   const kb = session.kb;
+  const before = askSerial;
+  await authorizeCloud();
+  if (
+    !alive ||
+    kb !== session.kb ||
+    before !== askSerial ||
+    tab.value !== "问答"
+  )
+    return;
+  // 只有明确的聊天提问才允许从附件切换到群聊。短群名可能与附件标题重合。
+  const mentionsChat = /群|会话|聊天|整理成待办|提取待办/.test(question);
+  const matches = mentionsChat
+    ? groups.value.filter(
+        (g) => g.name.length >= 2 && question.includes(g.name),
+      )
+    : [];
+  if (
+    (!group.value && matches.length > 1) ||
+    (group.value &&
+      matches.length &&
+      !matches.some((g) => g.source_id === group.value)) ||
+    new Set(matches.map((g) => g.name)).size > 1
+  )
+    throw Error("提到的群聊与检索范围不明确，请选择一个群聊后提问");
+  if (!group.value && matches.length === 1) {
+    group.value = matches[0].source_id;
+    resetScope();
+  }
+  if (!group.value && /群里|群聊|整理成待办|提取待办/.test(question))
+    throw Error("请先在检索来源选择要整理的群聊");
   const filters = chatFilters();
   const mode = hybrid.value && !filters ? "hybrid" : "local";
   const serial = ++askSerial;
@@ -494,11 +539,19 @@ async function submit() {
   unknownScope.value = false;
   asking.value = question;
   try {
+    let candidates: TaskDraft[] = [];
+    toolTurn.value = undefined;
     await ask(
       { kb_id: kb, mode, question, conversation_id: conversation, filters },
       (event, value) => {
-        if (alive && serial === askSerial && event === "delta")
-          draft.value += value.text;
+        if (!alive || serial !== askSerial) return;
+        if (event === "tools")
+          candidates = value.suggestions.map((s: Model["Suggestion"]) =>
+            createTaskDraft(s, value.rows),
+          );
+        if (event === "done" && candidates.length)
+          toolTurn.value = { id: value.message_id, drafts: candidates };
+        if (event === "delta") draft.value += value.text;
       },
       controller.signal,
     );
@@ -562,6 +615,11 @@ async function analyzeChat() {
     source_id: reportSource.value,
     ...range,
   } satisfies Model["AnalyzeInput"]);
+  if (
+    result.source_id !== reportSource.value ||
+    JSON.stringify(range) !== JSON.stringify(reportRange())
+  )
+    return;
   if (alive && kb === session.kb) reportAnalysis.value = result;
 }
 onMounted(() => run(() => refresh()));
@@ -654,10 +712,23 @@ onBeforeUnmount(() => {
       >
         <template v-if="currentLibrary">
           <p v-if="cloudRag" class="panel notice" role="status">
-            云端问答已开启。导入会发送正文，问答会发送问题、相关摘录和近期对话。提取待办、摘要与报告会发送所选范围内的消息或资料及报告主题。请仅使用已获授权的脱敏资料。
+            云端处理 ·
+            {{ session.cloudAllowed ? "本标签页已授权" : "尚未授权" }} ·
+            请仅使用已获授权的脱敏资料
+            <button
+              class="cloud-action"
+              v-if="session.cloudAllowed"
+              @click="session.cloudAllowed = false"
+            >
+              撤销授权
+            </button>
+            <button class="cloud-action" v-else @click="run(authorizeCloud)">
+              授权云端处理
+            </button>
           </p>
           <Inbox
             ref="inbox"
+            @resolved="resolved"
             :groups="groups"
             @reminders="(value) => (reminders = value)"
             @count="(value) => (messageCount = value)"
@@ -688,6 +759,9 @@ onBeforeUnmount(() => {
             @remove="(doc) => run(() => remove('/documents/' + doc.doc_id))"
           />
           <Questions
+            :tool-turn="toolTurn"
+            @review="inbox?.reviewAssistant($event)"
+            @ignore="resolved"
             v-else-if="tab === '问答'"
             :key="session.kb"
             :kb="session.kb"
@@ -799,5 +873,16 @@ onBeforeUnmount(() => {
 .error-text {
   color: #a33a2b;
   overflow-wrap: anywhere;
+}
+</style>
+
+<style scoped>
+.cloud-action {
+  margin-left: 12px;
+  text-decoration: underline;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
 }
 </style>

@@ -73,6 +73,10 @@ def create_router(
 
         return Depends(parse)
 
+    def cloud_consent(request: Request):
+        if settings.rag_mode == "real" and request.headers.get("X-Cloud-Consent") != "allow":
+            raise ContractError("CLOUD_CONSENT_REQUIRED", "请先授权云端处理")
+
     def auth(request: Request):
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         user_id = read_token(token, settings.session_secret)
@@ -132,7 +136,7 @@ def create_router(
     async def docs(kb_id: UUID, w=protected):
         return ok(w.list_documents(str(kb_id)))
 
-    @router.post("/documents", status_code=202)
+    @router.post("/documents", dependencies=[Depends(cloud_consent)], status_code=202)
     async def upload(
         background: BackgroundTasks,
         file: UploadFile,
@@ -152,7 +156,7 @@ def create_router(
     async def document(doc_id: UUID, w=protected):
         return ok(w.get_document(str(doc_id)))
 
-    @router.post("/documents/{doc_id}/retry", status_code=202)
+    @router.post("/documents/{doc_id}/retry", dependencies=[Depends(cloud_consent)], status_code=202)
     async def retry(doc_id: UUID, background: BackgroundTasks, w=protected):
         pending, is_chat = w.retry_plan(str(doc_id))
         background.add_task(
@@ -176,7 +180,7 @@ def create_router(
     async def history(conversation_id: UUID, w=protected):
         return ok(w.history(str(conversation_id)))
 
-    @router.post("/chat/stream")
+    @router.post("/chat/stream", dependencies=[Depends(cloud_consent)])
     async def stream(data=body("ChatInput"), w=protected):
         conversation_id, question, mode = (
             data["conversation_id"],
@@ -227,8 +231,9 @@ def create_router(
                     for pair in valid[-3:]
                     for message in pair
                 ]
+                tools = {}
                 evidence, stream_parts = await prepare_answer(
-                    w, w, scope, question, recent, filters, mode
+                    w, w, scope, question, recent, filters, mode, tools
                 )
                 answer = ""
                 async for part in stream_parts:
@@ -247,6 +252,8 @@ def create_router(
                     filters,
                     len(raw_history),
                 )
+                if tools:
+                    yield event("tools", tools)
                 yield event(
                     "done",
                     dict(
@@ -286,14 +293,14 @@ def create_router(
             if key in data
         }
 
-    @router.post("/analyze")
+    @router.post("/analyze", dependencies=[Depends(cloud_consent)])
     async def analyze(data=body("AnalyzeInput"), w=protected):
         if "source_id" in data:
             return ok(await w.analyze_chat_async(data["kb_id"], chat_range(data)))
         require("doc_id" in data, "VALIDATION_ERROR", "请选择文档或会话")
         return ok(await w.analyze_document_async(data["kb_id"], data["doc_id"]))
 
-    @router.post("/reports", status_code=201)
+    @router.post("/reports", dependencies=[Depends(cloud_consent)], status_code=201)
     async def build_report(data=body("ReportInput"), w=protected):
         if settings.rag_mode == "real" and data["mode"] == "hybrid":
             raise ContractError("VALIDATION_ERROR", "尚未接入联网搜索，请关闭联网选项后生成报告")
@@ -333,7 +340,7 @@ def create_router(
     async def sources(kb_id: UUID, w=protected):
         return ok(w.list_sources(str(kb_id)))
 
-    @router.post("/chat-imports", status_code=202)
+    @router.post("/chat-imports", dependencies=[Depends(cloud_consent)], status_code=202)
     async def import_chat(
         background: BackgroundTasks, w=protected, form: ChatImport = Depends(chat_form)
     ):
@@ -388,7 +395,7 @@ def create_router(
             }
         )
 
-    @router.post("/task-suggestions")
+    @router.post("/task-suggestions", dependencies=[Depends(cloud_consent)])
     async def suggestions(response: Response, data=body("SuggestionInput"), w=protected):
         tasks, warning = await w.extract_tasks(data)
         if warning:

@@ -22,6 +22,7 @@ def verify(c, client, name):
     c.headers["Authorization"] = "Bearer " + token
     kb = call("POST", "kbs", json={"name": "联调课程"})["kb_id"]
     assert c.get("kbs").headers["X-RAG-Mode"] == "real"
+    c.headers["X-Cloud-Consent"] = "allow"
     source = call("POST", "message-sources", json=dict(kb_id=kb, name="课程群", kind="group"))
     filters = dict(source_id=source["source_id"])
     scope = dict(kb_id=kb, **filters)
