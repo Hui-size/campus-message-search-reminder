@@ -73,9 +73,9 @@ def sender_overview(reader, scope, filters, sender, limit=10):
     return "\n".join(lines), sources
 
 
-async def prepare_answer(workspace, reader, scope, question, recent, filters, mode):
+async def prepare_answer(workspace, reader, scope, question, recent, filters, mode, tools=None):
     match = _OVERVIEW.fullmatch(question.strip()) if filters else None
-    if match:
+    if match and not re.search(r"群里|群聊|群$|今天|昨天|本周|上周|最近|大家", match["sender"]):
         text, sources = await asyncio.to_thread(
             sender_overview, reader, scope, filters, match["sender"]
         )
@@ -84,6 +84,19 @@ async def prepare_answer(workspace, reader, scope, question, recent, filters, mo
             yield text
 
         return {"sources": sources, "warnings": warnings_for(sources, filters)}, overview_stream()
+
+    from app.agent.assistant import plan_turn
+
+    result = await plan_turn(workspace.agent, reader, scope, question, filters)
+    if result is not None:
+        text, evidence, actions = result
+        if tools is not None:
+            tools.update(actions)
+
+        async def tool_stream():
+            yield text
+
+        return evidence, tool_stream()
 
     query = await workspace.rag.rewrite(question, recent)
     if mode == "hybrid":

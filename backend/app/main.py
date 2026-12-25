@@ -80,6 +80,7 @@ def create_app(
     async def error(request, exc):
         status = {
             "UNAUTHORIZED": 401,
+            "CLOUD_CONSENT_REQUIRED": 403,
             "NOT_FOUND": 404,
             "FILE_TOO_LARGE": 413,
             "UNSUPPORTED_TYPE": 415,

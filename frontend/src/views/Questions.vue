@@ -13,7 +13,9 @@ import { displayTime, type Source } from "../api/inbox";
 import Glyph from "../components/Glyph.vue";
 type Evidence = Model["Source"];
 type Message = Model["Message"];
+import type { TaskDraft } from "../domain/tasks";
 const props = defineProps<{
+  toolTurn?: { id: string; drafts: TaskDraft[] };
   kb: string;
   cid: string;
   groups: Source[];
@@ -27,6 +29,8 @@ const props = defineProps<{
   failed: boolean;
 }>();
 const emit = defineEmits<{
+  review: [draft: TaskDraft];
+  ignore: [key: string];
   conversation: [string];
   source: [];
   scope: [];
@@ -79,7 +83,11 @@ function heading(date: string) {
 }
 const samples = computed(() =>
   group.value
-    ? ["项目报告什么时候提交？", "答辩地点有变化吗？", "有哪些需要确认的事项？"]
+    ? [
+        "项目报告什么时候提交？",
+        "答辩地点有变化吗？",
+        "总结群聊，列出任务并整理成待办",
+      ]
     : [
         "课程设计的提交要求是什么？",
         "项目报告需要包含哪些内容？",
@@ -502,6 +510,22 @@ onBeforeUnmount(() => {
                     w === "SOURCE_DELETED" ? "引用来源已删除，请重新检索。" : w
                   }}
                 </p>
+                <template v-if="toolTurn?.id === m.message_id">
+                  <div
+                    v-for="item in toolTurn.drafts"
+                    :key="item.key"
+                    class="tool-review"
+                  >
+                    <Glyph name="check" :size="15" /><span class="cut">{{
+                      item.suggestion.title
+                    }}</span>
+                    <button :disabled="busy" @click="emit('review', item)">
+                      核对待办</button
+                    ><button :disabled="busy" @click="emit('ignore', item.key)">
+                      忽略
+                    </button>
+                  </div></template
+                >
               </div>
             </article>
             <template v-if="asking">
@@ -1213,5 +1237,30 @@ onBeforeUnmount(() => {
   .qa-empty {
     margin-top: 36px;
   }
+}
+</style>
+
+<style scoped>
+.tool-review {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid #e6e6e9;
+  font-size: 13px;
+}
+.tool-review span {
+  flex: 1;
+}
+.tool-review button {
+  color: #505159;
+  border: 1px solid #dedee3;
+  border-radius: 5px;
+  background: white;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+.tool-review button:hover {
+  background: #f1f1f4;
 }
 </style>

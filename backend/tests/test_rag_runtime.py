@@ -1,6 +1,8 @@
 """Offline lifecycle and HTTP tests. No model weights, network or credentials."""
 
+import json
 from dataclasses import replace
+from datetime import datetime, timedelta
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -9,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.contracts import ContractError
 from app.core.settings import Settings
+from app.core.timefmt import BEIJING
 from app.main import create_app
 from app.rag import real
 
@@ -59,6 +62,9 @@ def cloud(tmp_path, monkeypatch):
         c.headers["Authorization"] = "Bearer " + token
         kb = c.post("kbs", json={"name": "云端联调"}).json()["data"]["kb_id"]
         assert c.get("kbs").headers["X-RAG-Mode"] == "real"
+        denied = c.post("analyze", json={})
+        assert denied.status_code == 403 and denied.json()["code"] == "CLOUD_CONSENT_REQUIRED"
+        c.headers["X-Cloud-Consent"] = "allow"
         yield c, kb, index, provider
     connect.assert_called_once()
     index.client.close.assert_called_once()
@@ -116,3 +122,58 @@ def test_real_attachment_retry_and_delete(cloud):
     assert c.get(path).status_code == 200
     assert c.delete("kbs/" + kb).status_code == 200
     assert index.delete_kb.call_args.args[0]["kb_id"] == kb
+
+
+def test_cloud_revocation_stops_all_model_routes(cloud):
+    c, _, index, provider = cloud
+    before = list(index.mock_calls)
+    del c.headers["X-Cloud-Consent"]
+    for path in ("documents", "documents/example/retry", "chat/stream", "analyze",
+                 "reports", "chat-imports", "task-suggestions"):
+        response = c.post(path)
+        assert response.status_code == 403, path
+        assert response.json()["code"] == "CLOUD_CONSENT_REQUIRED"
+    assert not provider.mock_calls and index.mock_calls == before
+
+
+def test_assistant_scope_dates_fallback_and_tools(cloud):
+    c, kb, index, provider = cloud
+    group = c.post("message-sources", json=dict(kb_id=kb, name="课程", kind="group"))
+    source = group.json()["data"]["source_id"]
+    today = datetime.now(BEIJING).date()
+    yesterday = today - timedelta(days=1)
+    text = (
+        f"{yesterday} 10:00 | 张老师 | 蓝组请在 {today:%Y年%m月%d日} 17:00 前提交项目报告到学习通。\n"
+        f"{today} 00:01 | 李老师 | 红组请在明天 12:00 前报名答辩。"
+    )
+    assert c.post("chat-imports", data=dict(kb_id=kb, source_id=source, text=text)).is_success
+    conv = c.post("chat/conversations", json=dict(kb_id=kb, title="群聊")).json()["data"]
+    data = dict(kb_id=kb, conversation_id=conv["conversation_id"], mode="local",
+                filters=dict(source_id=source))
+
+    def ask(question):
+        response = c.post("chat/stream", json=dict(data, question=question))
+        assert "event: done" in response.text, response.text
+        return response.text
+
+    prompts = []
+
+    async def invalid(prompt):
+        prompts.append(prompt)
+        yield "invalid JSON"
+
+    provider.stream = invalid
+    assert "多位老师" in ask("老师有哪些任务？")
+    assert not prompts
+    response = ask("昨天张老师有哪些任务？")
+    assert "本地规则" in response and "提交项目报告" in response
+    assert "报名答辩" not in response and "报名答辩" not in prompts[-1]
+    assert "event: tools" in response
+    assert "提交项目报告" in ask("昨天老师有哪些任务？")
+    response = ask("今天要交什么？")
+    tools = json.loads(response.split("event: tools\ndata: ")[1].splitlines()[0])
+    assert len(tools["rows"]) == len(tools["suggestions"]) == 1
+    assert tools["rows"][0]["sender"] == "张老师"
+    assert "报名答辩" in ask("今天群里说了什么？")
+    assert c.get("reminders", params={"kb_id": kb}).json()["data"] == []
+    index.search.assert_not_called()

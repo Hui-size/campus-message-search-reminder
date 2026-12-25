@@ -190,6 +190,31 @@ function jump(n: number) {
   const el = paper.value?.querySelectorAll("h3")[n];
   el?.scrollIntoView({ block: "start" });
 }
+function exportSummary() {
+  const data = props.analysis;
+  if (!data || data.source_id !== source.value) return;
+  const block = (text: string) =>
+    text
+      .split(/\r?\n/)
+      .map((line) => "    " + line)
+      .join("\n");
+  const text = [
+    "# 聊天摘要",
+    block(groupName(source.value)),
+    block(data.summary),
+    "## 关键词",
+    block(data.keywords.join("、")),
+    "## 要点",
+    ...data.key_points.map(block),
+  ].join("\n\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob([text], { type: "text/markdown;charset=utf-8" }),
+  );
+  link.download = "聊天摘要-" + source.value.slice(0, 8) + ".md";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
 </script>
 <template>
   <div class="reports">
@@ -519,7 +544,10 @@ function jump(n: number) {
               }}
             </button>
             <div v-if="analysis?.source_id === source" class="analysis-result">
-              <b>聊天摘要</b>
+              <b>聊天摘要</b
+              ><el-button text size="small" @click="exportSummary"
+                ><Glyph name="download" :size="14" />下载摘要</el-button
+              >
               <p>{{ analysis.summary }}</p>
               <p>关键词：{{ analysis.keywords.join("、") }}</p>
               <ul v-if="analysis.key_points.length">

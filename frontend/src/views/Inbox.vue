@@ -38,6 +38,7 @@ const TaskList = defineAsyncComponent(
 );
 const props = defineProps<{ kb: string; tab: string; groups: Source[] }>();
 const emit = defineEmits<{
+  resolved: [key: string];
   changed: [];
   tasks: [];
   sync: [string];
@@ -80,11 +81,14 @@ const due = computed(() =>
     (task) => task.status === "pending" && task.is_due && !task.read_at,
   ),
 );
+const assistantDraft = ref<TaskDraft>();
 const manual = ref<TaskDraft>();
 const activeDraft = computed(() =>
-  manual.value?.key === activeKey.value
-    ? manual.value
-    : queue.value.find((draft) => draft.key === activeKey.value),
+  assistantDraft.value?.key === activeKey.value
+    ? assistantDraft.value
+    : manual.value?.key === activeKey.value
+      ? manual.value
+      : queue.value.find((draft) => draft.key === activeKey.value),
 );
 const targetOptions = computed(() =>
   items.value.filter((task) => task.status === "pending"),
@@ -201,7 +205,11 @@ function choose(row: ChatRow) {
   );
   openDraft(manual.value);
 }
-defineExpose({ load, newTask, showTask });
+function reviewAssistant(draft: TaskDraft) {
+  assistantDraft.value = draft;
+  openDraft(draft);
+}
+defineExpose({ reviewAssistant, load, newTask, showTask });
 let alive = true,
   serial = 0,
   loadAbort: AbortController | undefined,
@@ -308,6 +316,7 @@ watch(activeSource, (sourceId) => {
   messageScopeChanged(props.kb + ":" + sourceId);
 });
 function ignoreDraft(draft: TaskDraft) {
+  if (draft === assistantDraft.value) emit("resolved", draft.key);
   queue.value = queue.value.filter((item) => item.key !== draft.key);
   if (activeKey.value === draft.key) {
     activeKey.value = "";
@@ -351,6 +360,7 @@ function edit(item: Reminder) {
 function dialogClosed() {
   if (activeDraft.value === manual.value) manual.value = undefined;
   saveDraftState();
+  assistantDraft.value = undefined;
   conflict.value = undefined;
   baseSnapshot.value = undefined;
 }
@@ -498,7 +508,8 @@ async function save() {
     activeKey.value = "";
     open.value = false;
     filter.value = "all";
-    emit("tasks");
+    if (draft && draft === assistantDraft.value) emit("resolved", draft.key);
+    else emit("tasks");
   } catch (error) {
     if (await noteConflict(error)) return;
     throw error;

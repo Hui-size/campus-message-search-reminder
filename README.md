@@ -14,6 +14,8 @@
 
 **五人联调基线 v2.0.0**　[分工与接口](docs/02-数据库与接口协作规范.md) · [OpenAPI](docs/contracts/openapi.json) · [字段示例](docs/contracts/examples.json) · [模块签名](docs/contracts/modules.pyi) · [数据库迁移](backend/migrations/README.md) · [MySQL 持久部署](docs/deployment-mysql.md)。启动后在 Swagger 看 30 个操作。浏览器消息中心支持导入与待办，带会话筛选的 SSE、摘要和报告可通过接口测试。问答页已支持按群、发送人和时间检索并点击来源。
 
+**第七步 · 聊天助手**　[多任务问答、云端授权和摘要导出](docs/assistant.md) · 在智能问答中选择群聊，输入“总结群聊，列出任务并整理成待办”。逐项核对并填写提醒时间后才会保存。
+
 **真实问答**　SQLite 和 MySQL 均可通过 `RAG_MODE=real` 接入 Milvus、BM25、BGE、并行云 Embedding 和 DeepSeek。默认离线，启用真实模式会将导入正文及问答相关内容发送到云服务并可能产生费用。准备好本地权重和私有配置后，按[真实检索启动与验收](docs/real-rag.md)操作。历史检索实验见[聊天 RAG 验证](docs/qa/rag-chat.md)。
 
 先读 [总体架构](docs/01-项目总体架构与目录规范.md)、[新增接口设计与原版契约](docs/02-数据库与接口协作规范.md) 和 [公共开发规范](docs/03-公共开发规范.md)。历史验证见 [RAG 记录](docs/qa/rag.md)。
