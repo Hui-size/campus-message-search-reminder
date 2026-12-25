@@ -133,6 +133,7 @@ def test_cloud_revocation_stops_all_model_routes(cloud):
         response = c.post(path)
         assert response.status_code == 403, path
         assert response.json()["code"] == "CLOUD_CONSENT_REQUIRED"
+        assert response.json()["message"] == "请先授权智能处理"
     assert not provider.mock_calls and index.mock_calls == before
 
 

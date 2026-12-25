@@ -585,7 +585,7 @@ async function retryImport() {
         <div class="mail-import">
           <strong>{{ activeSource?.name }}</strong>
           <p v-if="cloudRag" role="status">
-            已开启云端问答，导入时将发送聊天正文。
+            授权智能处理后，导入时会将聊天正文发送至云端向量服务。
           </p>
           <p>请仅导入有权使用的脱敏记录。每条一行，时间按北京时间填写。</p>
           <el-input

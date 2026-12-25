@@ -726,8 +726,8 @@ onBeforeUnmount(() => {
       >
         <template v-if="currentLibrary">
           <p v-if="cloudRag" class="panel notice" role="status">
-            云端处理 ·
-            {{ session.cloudAllowed ? "本标签页已授权" : "尚未授权" }} ·
+            智能处理 ·
+            {{ session.cloudAllowed ? "已授权" : "尚未授权" }} ·
             请仅使用已获授权的脱敏资料
             <button
               class="cloud-action"
@@ -742,7 +742,7 @@ onBeforeUnmount(() => {
               :disabled="requestingConsent"
               @click="requestConsent"
             >
-              授权云端处理
+              授权智能处理
             </button>
           </p>
           <Inbox

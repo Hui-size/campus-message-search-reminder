@@ -85,7 +85,14 @@ try {
     .fill(
       `${sent} 10:00 | 张老师 | 蓝组请在 ${first.chinese} 17:00 前提交项目报告到学习通。\n${sent} 10:10 | 李老师 | 红组请在 ${second.chinese} 12:00 前报名答辩。`,
     );
+  const notice = page.locator(".panel.notice");
+  await notice.getByText("授权智能处理", { exact: true }).waitFor();
+  assert.match(await notice.innerText(), /智能处理\s*·\s*尚未授权/);
   await click("导入文本");
+  const consent = page.getByRole("dialog", { name: "智能处理授权" });
+  await consent.waitFor();
+  assert.match(await consent.innerText(), /云端向量服务/);
+  assert.match(await consent.innerText(), /云端大模型服务/);
   await click("暂不授权");
   assert.deepEqual(sentHeaders, []);
   await click("导入文本");
@@ -97,7 +104,9 @@ try {
   const nav = async (text) =>
     page.locator(".nav-link").filter({ hasText: text }).click();
   await nav("智能问答");
+  assert.match(await notice.innerText(), /智能处理\s*·\s*已授权/);
   await click("撤销授权");
+  assert.match(await notice.innerText(), /智能处理\s*·\s*尚未授权/);
   const input = page.getByPlaceholder("输入问题");
   const question =
     "软件工程课程群最近有哪些任务，哪些快到截止日期了？帮我整理成待办";
@@ -164,22 +173,22 @@ try {
   try {
     await page.reload({ waitUntil: "domcontentloaded" });
     await loading;
-    await click("授权云端处理");
+    await click("授权智能处理");
     await page
       .getByRole("button", { name: "暂不授权" })
       .waitFor({ timeout: 3000 });
     await click("暂不授权");
-    await click("授权云端处理");
+    await click("授权智能处理");
     await click("同意并继续");
     await click("撤销授权");
-    await page.getByRole("button", { name: "授权云端处理" }).waitFor();
+    await page.getByRole("button", { name: "授权智能处理" }).waitFor();
     assert.equal(sentHeaders.length, 4);
   } finally {
     release();
     await loaded;
   }
   await page.getByText("2 条消息", { exact: true }).waitFor();
-  await click("授权云端处理");
+  await click("授权智能处理");
   await click("同意并继续");
   await click("撤销授权");
   assert.equal(sentHeaders.length, 4);

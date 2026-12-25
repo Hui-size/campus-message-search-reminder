@@ -567,7 +567,7 @@ function exportSummary() {
             ></template
           >
           <p v-if="cloudRag" class="report-warning">
-            云端服务已开启，生成时会发送所选范围内的消息或资料及报告主题。请仅使用已授权的脱敏内容。
+            授权智能处理后，生成报告时会将所选范围内的消息或资料及报告主题发送至云端大模型服务。请仅使用已授权的脱敏内容。
           </p>
         </fieldset>
         <div class="report-submit">

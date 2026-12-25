@@ -75,7 +75,7 @@ def create_router(
 
     def cloud_consent(request: Request):
         if settings.rag_mode == "real" and request.headers.get("X-Cloud-Consent") != "allow":
-            raise ContractError("CLOUD_CONSENT_REQUIRED", "请先授权云端处理")
+            raise ContractError("CLOUD_CONSENT_REQUIRED", "请先授权智能处理")
 
     def auth(request: Request):
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
