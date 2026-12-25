@@ -151,6 +151,11 @@ async def reminders(
     )
 
 
+@router.post("/reminders/delete-completed")
+async def delete_completed(data=body("DeleteCompleted"), w=auth):
+    return ok(w.reminders.delete_completed(data["kb_id"], data["reminder_ids"]))
+
+
 @router.patch("/reminders/{reminder_id}")
 async def update(reminder_id: UUID, data=body("ReminderPatch"), w=auth):
     return ok(w.reminders.update(str(reminder_id), timestamps(data), clock()))

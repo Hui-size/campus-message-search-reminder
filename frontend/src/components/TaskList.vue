@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, reactive } from "vue";
+import { ref, computed, reactive, watch } from "vue";
 import { displayTime, type Reminder } from "../api/inbox";
 import Glyph from "./Glyph.vue";
 const props = defineProps<{
@@ -15,6 +15,7 @@ const emit = defineEmits<{
   detail: [Reminder];
   update: [Reminder, "completed" | "cancelled" | "read"];
   retry: [];
+  remove: [Reminder[]];
 }>();
 const search = ref(""),
   order = ref("默认排序"),
@@ -69,6 +70,25 @@ const groups = computed(() => {
           !search.value.trim()),
     );
 });
+const selected = ref<string[]>([]);
+const completed = computed(
+  () => groups.value.find((g) => g.label === "已完成")?.rows ?? [],
+);
+const checked = computed(() =>
+  completed.value.filter((t) => selected.value.includes(t.reminder_id)),
+);
+watch([search, () => props.filter], () => {
+  selected.value = [];
+});
+watch(completed, () => {
+  selected.value = checked.value.map((t) => t.reminder_id);
+});
+function selectAll() {
+  selected.value =
+    checked.value.length === completed.value.length
+      ? []
+      : completed.value.map((t) => t.reminder_id);
+}
 function toggle(label: string) {
   collapsed.value = collapsed.value.includes(label)
     ? collapsed.value.filter((k) => k !== label)
@@ -121,8 +141,7 @@ function shortDate(value: string) {
         title="清空筛选"
         @click="search = ''"
       >
-        <span class="cut">{{ search }}</span
-        ><Glyph name="close" :size="14" />
+        <span class="cut">{{ search }}</span><Glyph name="close" :size="14" />
       </button>
       <el-popover trigger="click" placement="bottom-end" :width="154">
         <template #reference
@@ -154,19 +173,55 @@ function shortDate(value: string) {
       class="task-group"
       :data-state="g.label"
     >
-      <button
-        class="plain group-title"
-        :aria-expanded="!collapsed.includes(g.label)"
-        @click="toggle(g.label)"
-      >
-        <i class="ring" /><strong>{{ g.label }}</strong
-        ><span>{{ g.rows.length }}</span
-        ><Glyph name="down" :size="16" />
-      </button>
+      <div class="task-heading">
+        <button
+          class="plain group-title"
+          :aria-expanded="!collapsed.includes(g.label)"
+          @click="toggle(g.label)"
+        >
+          <Glyph name="down" :size="16" /><strong>{{ g.label }}</strong>
+          <span>{{ g.rows.length }}</span>
+        </button>
+        <div
+          class="completed-actions"
+          v-if="g.label === '已完成' && !collapsed.includes(g.label)"
+        >
+          <label
+            ><input
+              type="checkbox"
+              :checked="checked.length === g.rows.length"
+              :indeterminate="
+                checked.length > 0 && checked.length < g.rows.length
+              "
+              :disabled="busy || failed"
+              @change="selectAll"
+            />{{ search.trim() ? "全选筛选结果" : "全选" }}</label
+          >
+          <button
+            class="plain remove-completed"
+            :disabled="!checked.length || busy || failed"
+            @click="emit('remove', checked)"
+          >
+            <Glyph name="trash" :size="15" />删除{{
+              checked.length ? "（" + checked.length + "）" : ""
+            }}
+          </button>
+        </div>
+      </div>
       <template v-if="!collapsed.includes(g.label)">
         <div class="empty" v-if="!g.rows.length && !failed">暂无待办事项</div>
         <article class="task-row" v-for="t in g.rows" :key="t.reminder_id">
+          <input
+            v-if="t.status === 'completed'"
+            type="checkbox"
+            class="select-completed"
+            v-model="selected"
+            :aria-label="'选择已完成待办「' + t.title + '」'"
+            :value="t.reminder_id"
+            :disabled="busy || failed"
+          />
           <button
+            v-else
             class="plain ring"
             :aria-label="t.status === 'pending' ? '完成' : g.label"
             :disabled="busy || t.status !== 'pending'"
@@ -219,6 +274,15 @@ function shortDate(value: string) {
               ><el-dropdown-menu>
                 <el-dropdown-item @click="emit('detail', t)"
                   >查看详情</el-dropdown-item
+                >
+                <el-dropdown-item
+                  v-if="t.status === 'completed'"
+                  divided
+                  :disabled="busy || failed"
+                  @click="emit('remove', [t])"
+                  ><span class="remove-completed"
+                    >删除待办</span
+                  ></el-dropdown-item
                 >
                 <template v-if="t.status === 'pending'">
                   <el-dropdown-item

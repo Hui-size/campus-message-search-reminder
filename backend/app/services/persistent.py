@@ -1195,6 +1195,28 @@ class PersistentWorkspace:
         ]
         return sorted(result, key=lambda item: item["due_at"])
 
+    def delete_completed(self, kb_id: str, reminder_ids: list[str]) -> dict:
+        # Roll back the entire selection if any row changed or is outside the scope.
+        with self.db.write() as connection:
+            for start in range(0, len(reminder_ids), 500):
+                ids = reminder_ids[start:start + 500]
+                scope = (
+                    reminders.c.user_id == self.user["user_id"],
+                    reminders.c.kb_id == kb_id,
+                    reminders.c.reminder_id.in_(ids),
+                )
+                states = connection.execute(
+                    select(reminders.c.status).where(*scope).with_for_update()
+                ).scalars().all()
+                require(len(states) == len(ids))
+                require(all(s == "completed" for s in states),
+                        "STATUS_CONFLICT", "只能删除已完成的待办")
+                result = connection.execute(
+                    delete(reminders).where(*scope, reminders.c.status == "completed")
+                )
+                require(result.rowcount == len(ids), "STATUS_CONFLICT", "请刷新后重试")
+        return {"deleted": True}
+
     def update_reminder(
         self, reminder_id: str, patch: dict, clock: datetime
     ) -> dict:

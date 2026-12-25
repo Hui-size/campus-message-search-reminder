@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sourceLabel } from "../api/inbox";
 import {
   computed,
   watch,
@@ -591,10 +592,9 @@ async function retryImport() {
       <div class="source-bar">
         <div class="source-picker">
           <Glyph :name="activeSource?.kind === 'group' ? 'people' : 'chat'" />
-          <b class="cut">{{ activeSource?.name }}</b><Glyph
-            name="down"
-            :size="15"
-          />
+          <b class="cut">{{
+            activeSource ? sourceLabel(activeSource, sources) : ""
+          }}</b><Glyph name="down" :size="15" />
           <select
             v-model="source"
             aria-label="当前会话"
@@ -606,8 +606,8 @@ async function retryImport() {
               :key="s.source_id"
               :value="s.source_id"
             >
-              {{ s.name }} · {{ s.kind === "group" ? "群聊" : "私聊" }} ·
-              {{ s.source_id.slice(0, 6) }}
+              {{ sourceLabel(s, sources) }} ·
+              {{ s.kind === "group" ? "群聊" : "私聊" }}
             </option>
           </select>
         </div>
@@ -686,8 +686,8 @@ async function retryImport() {
         >
           <p>
             当前{{ target.kind === "group" ? "群聊" : "私聊" }}「{{
-              target.name
-            }}」 · {{ target.source_id.slice(0, 6) }}
+              sourceLabel(target, sources)
+            }}」
           </p>
           <el-input
             v-if="operation === '重命名会话'"

@@ -85,7 +85,7 @@ try {
     .fill(
       `${sent} 10:00 | 张老师 | 蓝组请在 ${first.chinese} 17:00 前提交项目报告到学习通。\n${sent} 10:10 | 李老师 | 红组请在 ${second.chinese} 12:00 前报名答辩。`,
     );
-  const notice = page.locator(".panel.notice");
+  const notice = page.locator(".consent-row");
   await notice.getByText("授权智能处理", { exact: true }).waitFor();
   assert.match(await notice.innerText(), /智能处理\s*·\s*尚未授权/);
   await click("导入文本");
@@ -134,7 +134,7 @@ try {
   await input.fill("总结群聊，列出任务并整理成待办");
   await click("提问");
   await page
-    .getByText(/已确认｜提交项目报告/)
+    .getByText(/已确认(?: · 24 小时内截止)?｜提交项目报告/)
     .first()
     .waitFor();
   await cards.first().waitFor();

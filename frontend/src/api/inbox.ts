@@ -4,6 +4,14 @@ export type ChatRow = Model["ChatMessage"];
 export type Suggestion = Model["Suggestion"];
 export type Reminder = Model["Reminder"];
 
+export function sourceLabel(source: Source, sources: Source[]) {
+  const matches = sources.filter((s) => s.name === source.name);
+  const index = matches.findIndex((s) => s.source_id === source.source_id);
+  return matches.length > 1 && index >= 0
+    ? source.name + "（" + (index + 1) + "）"
+    : source.name;
+}
+
 const parts = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
   year: "numeric",
@@ -54,9 +62,7 @@ export function fromShanghaiInput(value: string) {
   const [year, month, day, hour, minute, second = 0] = match
     .slice(1)
     .map((part) => Number(part || 0));
-  const local = new Date(
-    Date.UTC(year, month - 1, day, hour, minute, second),
-  );
+  const local = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
   if (
     local.getUTCFullYear() !== year ||
     local.getUTCMonth() !== month - 1 ||

@@ -511,8 +511,7 @@ function pick() {
   flex-direction: column;
   padding: 0;
 }
-.docspace > .inbox > .panel,
-.docspace .panel.notice {
+.docspace > .inbox > .panel {
   border-radius: 0;
   margin: 0;
   padding: 6px 18px;

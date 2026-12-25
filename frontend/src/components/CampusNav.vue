@@ -17,7 +17,7 @@ const emit = defineEmits<{
   navigate: [string];
   select: [string];
   create: [];
-  remove: [];
+  remove: [string];
   task: [Reminder];
 }>();
 const icons = {
@@ -110,7 +110,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
             >新建知识库</el-dropdown-item
           ><el-dropdown-item
             :disabled="busy || !session.kb"
-            @click="emit('remove')"
+            @click="emit('remove', session.kb)"
             >删除当前知识库</el-dropdown-item
           ></el-dropdown-menu
         ></template
@@ -153,20 +153,30 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
       </button>
     </div>
     <div class="libraries">
-      <button
-        v-for="k in libraries"
-        :key="k.kb_id"
-        class="plain"
-        :class="{ chosen: k.kb_id === session.kb }"
-        :disabled="busy"
-        @click="emit('select', k.kb_id)"
-      >
-        <i /><span class="cut" :title="k.name">{{ k.name }}</span>
-      </button>
+      <div class="library-row" v-for="k in libraries" :key="k.kb_id">
+        <button
+          class="plain"
+          :class="{ chosen: k.kb_id === session.kb }"
+          :disabled="busy"
+          @click="emit('select', k.kb_id)"
+        >
+          <i /><span class="cut" :title="k.name">{{ k.name }}</span>
+        </button>
+        <button
+          class="plain delete-library"
+          :aria-label="'删除知识库「' + k.name + '」'"
+          title="删除知识库"
+          :disabled="busy"
+          @click="emit('remove', k.kb_id)"
+        >
+          <Glyph name="trash" :size="16" />
+        </button>
+      </div>
       <button class="plain add-lib" :disabled="busy" @click="emit('create')">
         ＋ 新建知识库
       </button>
     </div>
+    <slot name="consent" />
     <div
       class="account"
       v-click-outside="closeAccount"

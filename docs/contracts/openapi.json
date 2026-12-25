@@ -3312,6 +3312,82 @@
           }
         }
       }
+    },
+    "/api/reminders/delete-completed": {
+      "post": {
+        "summary": "删除当前知识库中选定的已完成待办",
+        "operationId": "deleteCompletedReminders",
+        "responses": {
+          "200": {
+            "description": "删除当前知识库中选定的已完成待办",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Deleted"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteCompleted"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5411,6 +5487,29 @@
             ]
           }
         ]
+      },
+      "DeleteCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kb_id",
+          "reminder_ids"
+        ],
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reminder_ids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
       }
     }
   },
@@ -5423,10 +5522,23 @@
     },
     "tools": {
       "type": "object",
-      "required": ["suggestions", "rows"],
+      "required": [
+        "suggestions",
+        "rows"
+      ],
       "properties": {
-        "suggestions": {"type": "array", "items": {"$ref": "#/components/schemas/Suggestion"}},
-        "rows": {"type": "array", "items": {"$ref": "#/components/schemas/ChatMessage"}}
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Suggestion"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChatMessage"
+          }
+        }
       }
     },
     "done": {

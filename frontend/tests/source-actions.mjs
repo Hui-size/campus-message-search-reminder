@@ -40,6 +40,9 @@ try {
     await click("导入文本");
     await message(item + "组");
   }
+  assert.deepEqual(await page.locator(".source-picker option").allTextContents(), [
+    "同名群（1） · 群聊", "同名群（2） · 群聊",
+  ]);
   await menu("重命名会话");
   await page.getByPlaceholder("输入新的会话名称").fill("   ");
   assert.ok(await page.getByRole("button", { name: "保存名称" }).isDisabled());

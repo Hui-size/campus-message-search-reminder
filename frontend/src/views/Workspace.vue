@@ -300,11 +300,16 @@ async function create() {
   await refresh(kb.kb_id);
 }
 async function remove(path: string) {
+  const library = libraries.value.find((k) => path === "/kbs/" + k.kb_id);
   const target = docs.value.find((doc) => path === "/documents/" + doc.doc_id);
   await ElMessageBox.confirm(
-    target
-      ? "确认删除「" + target.filename + "」及关联数据？"
-      : "确认删除这项内容及关联数据？",
+    library
+      ? "永久删除知识库「" +
+          library.name +
+          "」？库内的会话、消息、资料、待办、问答和报告将一并删除，无法恢复。"
+      : target
+        ? "确认删除「" + target.filename + "」及关联数据？"
+        : "确认删除这项内容及关联数据？",
     "删除确认",
     {
       confirmButtonText: "删除",
@@ -320,9 +325,13 @@ async function remove(path: string) {
     documentPolls.delete(docId);
     uploadingIds.value = uploadingIds.value.filter((id) => id !== docId);
   }
-  analysis.value = reportAnalysis.value = undefined;
-  if (path.startsWith("/kbs")) await refresh();
-  else {
+  if (!library || library.kb_id === kb)
+    analysis.value = reportAnalysis.value = undefined;
+  if (library) {
+    libraries.value = libraries.value.filter((k) => k.kb_id !== library.kb_id);
+    if (library.kb_id === kb) await select(libraries.value[0]?.kb_id || "");
+    ElMessage.success("知识库已删除");
+  } else {
     await load();
     await history();
   }
@@ -673,14 +682,41 @@ onBeforeUnmount(() => {
       @navigate="navigate"
       @select="(k) => run(() => select(k))"
       @create="run(create)"
-      @remove="run(() => remove('/kbs/' + session.kb))"
+      @remove="(id) => run(() => remove('/kbs/' + id))"
       @task="
         (t) => {
           navigate('待办');
           inbox?.showTask(t);
         }
       "
-    />
+    >
+      <template #consent>
+        <div
+          v-if="cloudRag"
+          class="consent-row"
+          title="请仅使用已获授权的脱敏资料"
+        >
+          <span
+            >智能处理 · {{ session.cloudAllowed ? "已授权" : "尚未授权" }}</span
+          >
+          <button
+            class="plain"
+            v-if="session.cloudAllowed"
+            @click="session.cloudAllowed = false"
+          >
+            撤销授权
+          </button>
+          <button
+            class="plain"
+            v-else
+            :disabled="requestingConsent"
+            @click="requestConsent"
+          >
+            授权智能处理
+          </button>
+        </div>
+      </template>
+    </CampusNav>
     <button
       v-if="menuOpen"
       class="nav-scrim"
@@ -738,26 +774,6 @@ onBeforeUnmount(() => {
         }"
       >
         <template v-if="currentLibrary">
-          <p v-if="cloudRag" class="panel notice" role="status">
-            智能处理 ·
-            {{ session.cloudAllowed ? "已授权" : "尚未授权" }} ·
-            请仅使用已获授权的脱敏资料
-            <button
-              class="cloud-action"
-              v-if="session.cloudAllowed"
-              @click="session.cloudAllowed = false"
-            >
-              撤销授权
-            </button>
-            <button
-              class="cloud-action"
-              v-else
-              :disabled="requestingConsent"
-              @click="requestConsent"
-            >
-              授权智能处理
-            </button>
-          </p>
           <Inbox
             ref="inbox"
             @resolved="resolved"
@@ -897,25 +913,23 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   margin: 14px 0;
 }
-.notice {
-  border-left: 4px solid #cb7d28;
-  color: #75450f;
-  font-size: 14px;
-  line-height: 1.7;
-}
+
 .error-text {
   color: #a33a2b;
   overflow-wrap: anywhere;
 }
-</style>
-
-<style scoped>
-.cloud-action {
-  margin-left: 12px;
-  text-decoration: underline;
-  color: inherit;
-  cursor: pointer;
-  background: none;
-  border: 0;
+.consent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: auto 12px 0;
+  padding: 8px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.consent-row button {
+  font-size: 12px;
+  padding: 5px;
+  color: var(--dark);
 }
 </style>

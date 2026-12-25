@@ -172,6 +172,9 @@ def test_contract():
     call("DELETE", "documents/" + d)
     chat["mode"] = "local"
     assert "独有样本" not in call("POST", "chat/stream", json=chat)
+    call("POST", "reminders/delete-completed",
+         json=dict(kb_id=k, reminder_ids=[task["reminder_id"]]))
+    assert not call("GET", "reminders?kb_id=" + k)
     call("DELETE", source_url + "/messages" + kb_query)
     call("DELETE", source_url + kb_query)
     call("DELETE", "kbs/" + k)

@@ -71,6 +71,16 @@ class Reminders:
         self.items[rid] = changed
         return self.present(changed, clock)
 
+    def delete_completed(self, kb_id, reminder_ids):
+        self.inbox.repo.scope(kb_id)
+        for rid in reminder_ids:
+            item = self.items.get(rid)
+            require(item and item["kb_id"] == kb_id)
+            require(item["status"] == "completed", "STATUS_CONFLICT", "只能删除已完成的待办")
+        for rid in reminder_ids:
+            del self.requests[self.items.pop(rid)["request_id"]]
+        return {"deleted": True}
+
     def clear(self, kb):
         for rid, item in list(self.items.items()):
             if item["kb_id"] == kb:

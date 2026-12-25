@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sourceLabel } from "../api/inbox";
 import {
   computed,
   ref,
@@ -304,7 +305,7 @@ onBeforeUnmount(() => {
         >
           <option value="">普通附件</option>
           <option v-for="s in groups" :key="s.source_id" :value="s.source_id">
-            {{ s.name }} · {{ s.source_id.slice(0, 6) }}
+            {{ sourceLabel(s, groups) }}
           </option>
         </select>
       </div>
@@ -702,10 +703,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
 }
-.qaspace > .inbox > .panel,
-.qaspace .panel.notice {
-  margin: 0;
+.qaspace > .inbox > .panel {
   border-radius: 0;
+  margin: 0;
   padding: 6px 20px;
   font-size: 13px;
   border-bottom: 1px solid var(--line);

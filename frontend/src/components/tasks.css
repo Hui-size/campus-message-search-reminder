@@ -77,7 +77,7 @@
   margin-left: 4px;
 }
 .group-title svg {
-  margin-left: auto;
+  transition: transform 0.15s;
   color: var(--muted);
 }
 .group-title[aria-expanded="false"] svg {
@@ -90,18 +90,49 @@
   border: 2px solid #9e9eab;
   border-radius: 50%;
 }
-.group-title i {
+.task-heading,
+.completed-actions,
+.completed-actions label {
+  display: flex;
+  align-items: center;
+}
+.task-heading {
+  background: var(--soft);
+  border-bottom: 1px solid #eeeef1;
+}
+.task-heading .group-title {
+  flex: 1;
+  border: 0;
+  gap: 8px;
+}
+.completed-actions {
+  gap: 18px;
+  padding-right: var(--gutter);
+  font-size: 13px;
+  color: var(--muted);
+}
+.completed-actions label {
+  cursor: pointer;
+  gap: 6px;
+}
+.completed-actions input,
+.select-completed {
   width: 16px;
   height: 16px;
-  border-width: 1px;
+  margin: 0;
+  accent-color: var(--dark);
+  cursor: pointer;
 }
-[data-state="已逾期"] .group-title i {
-  border-color: var(--red);
-  border-width: 2px;
+.select-completed {
+  margin: 0 1px;
+  flex: none;
 }
-[data-state="已完成"] .ring {
-  border-color: var(--green);
-  color: var(--green);
+.remove-completed {
+  gap: 5px;
+  color: var(--red);
+}
+.remove-completed:disabled {
+  color: var(--quiet);
 }
 [data-state="已完成"] .task-name,
 [data-state="已取消"] .task-name {

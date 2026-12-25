@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sourceLabel } from "../api/inbox";
 import { computed, ref, watch, nextTick } from "vue";
 import { ElMessage } from "element-plus";
 import { cloudRag, type Model } from "../api";
@@ -501,12 +502,7 @@ function exportSummary() {
                 :key="g.source_id"
                 :value="g.source_id"
               >
-                {{ g.name
-                }}{{
-                  groups.filter((item) => item.name === g.name).length > 1
-                    ? " · " + g.source_id.slice(0, 6)
-                    : ""
-                }}
+                {{ sourceLabel(g, groups) }}
               </option>
             </select></label
           >
@@ -598,12 +594,11 @@ function exportSummary() {
   flex-direction: column;
   padding: 0;
 }
-.reportspace > .inbox > .panel,
-.reportspace .panel.notice {
+.reportspace > .inbox > .panel {
   border-radius: 0;
-  font-size: 13px;
   margin: 0;
   padding: 6px 18px;
+  font-size: 13px;
   border-bottom: 1px solid var(--line);
 }
 .reports {

@@ -438,6 +438,23 @@ export interface paths {
         patch: operations["updateReminder"];
         trace?: never;
     };
+    "/api/reminders/delete-completed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 删除当前知识库中选定的已完成待办 */
+        post: operations["deleteCompletedReminders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1315,6 +1332,11 @@ export interface components {
             /** @constant */
             read: true;
         });
+        DeleteCompleted: {
+            /** Format: uuid */
+            kb_id: string;
+            reminder_ids: string[];
+        };
     };
     responses: never;
     parameters: never;
@@ -3670,6 +3692,63 @@ export interface operations {
                         /** Format: uuid */
                         request_id: string;
                         data: components["schemas"]["Reminder"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteCompletedReminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteCompleted"];
+            };
+        };
+        responses: {
+            /** @description 删除当前知识库中选定的已完成待办 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "deleted": true
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Deleted"];
                     };
                 };
             };

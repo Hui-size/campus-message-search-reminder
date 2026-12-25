@@ -10,6 +10,7 @@ import {
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ApiError, api, notify, type Model } from "../api";
 import {
+  sourceLabel,
   displayTime,
   type Source,
   type ChatRow,
@@ -290,6 +291,40 @@ async function run(job: () => Promise<void>) {
     if (alive) await load();
     busy.value = false;
   }
+}
+
+async function deleteCompleted(tasks: Reminder[]) {
+  const ids = tasks.map((t) => t.reminder_id);
+  if (!ids.length || failed.value || busy.value) return;
+  const kb = props.kb;
+  const subject =
+    tasks.length === 1
+      ? "「" + tasks[0].title + "」"
+      : "选中的 " + ids.length + " 条已完成待办";
+  try {
+    await ElMessageBox.confirm(
+      "确定删除" + subject + "？删除后无法恢复，原聊天消息会保留。",
+      "删除已完成待办",
+      {
+        confirmButtonText: "删除",
+        cancelButtonText: "取消",
+        type: "warning",
+      },
+    );
+  } catch {
+    return;
+  }
+  if (!alive || kb !== props.kb) return;
+  await run(async () => {
+    await api("/reminders/delete-completed", "POST", {
+      kb_id: kb,
+      reminder_ids: ids,
+    });
+    if (!alive) return;
+    items.value = items.value.filter((t) => !ids.includes(t.reminder_id));
+    emit("reminders", items.value);
+    ElMessage.success("已删除 " + ids.length + " 条待办");
+  });
 }
 
 /** Keep every model suggestion as its own draft. Ignoring one only removes it. */
@@ -644,6 +679,7 @@ async function save() {
         :loading="loading"
         :failed="failed"
         @retry="load"
+        @remove="deleteCompleted"
         @detail="showTask"
         @edit="edit"
         @update="
@@ -660,7 +696,7 @@ async function save() {
         @change="fetchRecords"
       >
         <option v-for="g in groups" :key="g.source_id" :value="g.source_id">
-          {{ g.name }}
+          {{ sourceLabel(g, groups) }}
         </option>
       </select>
       <input

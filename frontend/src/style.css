@@ -215,6 +215,28 @@ kbd {
   padding: 0 11px;
   margin-bottom: 4px;
 }
+.library-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.library-row button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.libraries .delete-library {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+}
+.delete-library:hover:not(:disabled) {
+  color: var(--red);
+  background: #fceeee;
+}
+.campus-nav:has(.consent-row) .account {
+  margin-top: 0;
+}
 .libraries .chosen {
   background: #ededf0;
 }
@@ -486,9 +508,6 @@ article {
   padding: 16px 0;
   margin-top: 16px;
   overflow-wrap: anywhere;
-}
-.taskspace .notice {
-  margin: 8px var(--gutter);
 }
 @media (max-width: 780px) {
   .workspace {
