@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.contracts import (
     ChatFilters,
@@ -114,21 +114,54 @@ def message_lookup(reader, scope, filters, lookup, period):
     elif kind in ("ranking", "people") or (
         len(wanted) > 1 and kind in ("overview", "count")
     ):
-        leaders = counts.most_common(20)
+        size = lookup.rank_limit or 20
+        leaders = sorted(
+            counts.items(), key=lambda pair: pair[1], reverse=not lookup.ascending
+        )[:size]
+        if lookup.ascending:
+            lines.append(
+                "从少到多，发言最少的是"
+                + "、".join(name for name, n in counts.items() if n == leaders[0][1])
+                + f"（{leaders[0][1]} 条）。"
+            )
+        if lookup.rank_limit:
+            limit = size
         lines.append(
             "按发言数排列：" + "、".join(f"{name} {n} 条" for name, n in leaders)
         )
         if len(counts) > len(leaders):
-            lines.append("仅列出前 20 位。")
+            lines.append(f"仅列出前 {size} 位。")
         first = {}
         for row in rows:
             first.setdefault(row["sender"], row)
         sample = [first[name] for name, _ in leaders[:limit]]
+    elif kind == "average":
+        if lookup.average == "人":
+            denominator = len(counts)
+            unit = f"按 {denominator} 位实际发言者计算，人均"
+        else:
+            first_day = datetime.fromisoformat(
+                format_beijing(rows[0]["sent_at"])[:10]
+            ).date()
+            last_day = datetime.fromisoformat(
+                format_beijing(rows[-1]["sent_at"])[:10]
+            ).date()
+            if lookup.window:
+                if lookup.window.start.year > 1000:
+                    first_day = lookup.window.start.date()
+                if lookup.window.end.year < 9999:
+                    last_day = (lookup.window.end - timedelta(microseconds=1)).date()
+            denominator = (last_day - first_day).days + 1
+            unit = f"按 {first_day} 至 {last_day} 共 {denominator} 个自然日计算，日均"
+        lines.append(
+            f"{unit} {len(rows) / denominator:.2f}".rstrip("0").rstrip(".") + " 条。"
+        )
+        sample = rows[:2]
     elif kind == "monthly":
         months = Counter(format_beijing(r["sent_at"])[:7] for r in rows)
-        peak = max(months.values())
+        peak = (min if lookup.ascending else max)(months.values())
         lines.append(
-            "发言最多的月份："
+            ("有发言的月份中最少的是：" if lookup.ascending else "发言最多的月份：")
             + "、".join(m for m, n in months.items() if n == peak)
             + f"（{peak} 条）。"
         )
@@ -216,13 +249,17 @@ async def scoped_tools(agent, reader, scope, question, parts):
 
 def retrieve_selected(rag, scope, query, parts):
     if len(parts) == 1:
-        return rag.retrieve(scope, query, filters=parts[0])
+        return (
+            rag.retrieve(scope, query, top_k=7, filters=parts[0])
+            if parts[0]
+            else rag.retrieve(scope, query)
+        )
     if hasattr(rag, "retrieve_many"):
         groups = rag.retrieve_many(scope, query, parts)
     else:
         groups = [rag.retrieve(scope, query, filters=p) for p in parts]
     # Take the first hit from every selected source before adding more context.
-    hits = [group[i] for i in range(3) for group in groups if i < len(group)]
+    hits = [group[i] for i in range(7) for group in groups if i < len(group)]
     hits = hits[: max(12, len(groups))]
     hits.sort(key=lambda h: h["chat"]["sent_at"] if "chat" in h else "")
     return hits

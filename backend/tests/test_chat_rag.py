@@ -61,7 +61,9 @@ def test_both_retrievers_use_only_matching_rows(data, monkeypatch):
     assert len(expected) == 2
     first, second = [c for c, _ in expected]
     assert first["chunk_id"] == second["chunk_id"]
-    assert spy.call_args.args[0] == [dict(first, text=first["text"] + "\n" + second["text"])]
+    assert spy.call_args.args[0] == [
+        dict(first, text=first["text"] + "\n" + second["text"])
+    ]
     assert rag.reranker.score.call_args.args[1] == [first["text"], second["text"]]
     assert rag.index.search.call_args.kwargs["allowed"] == {
         c["chunk_id"]: c["doc_id"] for c, _ in expected
@@ -130,7 +132,7 @@ def test_empty_unauthorized_and_invalid_ranges(data):
     for f in [
         dict(a, start_at="2026-12-21"),
         dict(a, start_at="2026-12-21T00:00:00Z", end_at="2026-12-21T00:00:00Z"),
-        dict(source_id=uid()),
+        {"source_id": uid()},
     ]:
         with pytest.raises(ContractError):
             rag.retrieve(scope, "报告", filters=f)
@@ -177,7 +179,9 @@ def test_sender_overview_uses_only_scoped_original_messages(data):
 
 def test_sender_overview_asks_for_sender_and_counts_long_messages_once(data):
     w, scope, group, _ = data
-    w.import_chat(scope["kb_id"], group["source_id"], "2026-12-23 09:00 | 李老师 | " + "甲" * 501)
+    w.import_chat(
+        scope["kb_id"], group["source_id"], "2026-12-23 09:00 | 李老师 | " + "甲" * 501
+    )
     text, sources = sender_overview(w.inbox, scope, group, "老师")
     assert "多位老师" in text and not sources
     text, sources = sender_overview(w.inbox, scope, group, "李老师")
@@ -211,10 +215,10 @@ def test_history_scoped_to_same_source_and_window(monkeypatch):
     )
     kb = client.post("kbs", json={"name": "test"}).json()["data"]["kb_id"]
     source = client.post(
-        "message-sources", json=dict(kb_id=kb, name="课程", kind="group")
+        "message-sources", json={"kb_id": kb, "name": "课程", "kind": "group"}
     ).json()["data"]["source_id"]
-    client.post("chat-imports", data=dict(kb_id=kb, source_id=source, text=SAMPLE))
-    cid = client.post("chat/conversations", json=dict(kb_id=kb, title="qa")).json()[
+    client.post("chat-imports", data={"kb_id": kb, "source_id": source, "text": SAMPLE})
+    cid = client.post("chat/conversations", json={"kb_id": kb, "title": "qa"}).json()[
         "data"
     ]["conversation_id"]
     from app.rag.qa import RagService
@@ -238,7 +242,7 @@ def test_history_scoped_to_same_source_and_window(monkeypatch):
         assert "event: done" in r.text
         return r.text
 
-    f = dict(source_id=source)
+    f = {"source_id": source}
     ask("蓝组报告交什么", filters=f)
     assert "28 日" in ask("后来改到几点？", filters=f)
     assert len(captured[-1]) == 2
@@ -274,3 +278,46 @@ def test_index_retry_reuses_ids_and_hides_failed_batch(monkeypatch):
     assert doc["status"] == "ready"
     assert write.call_args_list[0] == write.call_args_list[1]
     assert len(w.inbox.select(scope, {"source_id": source})) == 5
+
+
+def test_scoped_followup_evidence(data):
+    w, scope, a, _ = data
+    w.import_chat(
+        scope["kb_id"],
+        a["source_id"],
+        """2026-12-22 09:02 | 张老师 | 黄组不变，今天交到邮箱。
+2026-12-23 10:00 | 张老师 | 运动会改到操场。
+2026-12-24 10:00 | 张老师 | 蓝组请提交修订版。
+2026-12-24 10:01 | 小王 | 文件名有要求吗？
+2026-12-24 10:03 | 张老师 | 以学号命名，封面不用换。""",
+    )
+
+    def answer(q):
+        return " ".join(
+            h["chat"]["excerpt"] for h in w.rag.retrieve(scope, q, 7, filters=a)
+        )
+
+    text = answer("蓝组的修订版怎么命名，封面要换吗")
+    assert "学号" in text and "操场" not in text
+    text = answer("黄组的报告也跟着蓝组延期了吗")
+    assert "黄组不变" in text and "改到 12" in text
+    text = answer("蓝组报告截止日期和格式是什么")
+    assert "PDF" in text and "操场" not in text and "黄组" not in text
+
+
+def test_recover_exact_reference_when_sparse_and_dense_miss(data, monkeypatch):
+    w, scope, a, _ = data
+    w.import_chat(
+        scope["kb_id"],
+        a["source_id"],
+        "2026-12-26 10:11 | 小安 | 检修记录编号为AX-8872，设备已归还",
+    )
+    rag = real(w)
+    monkeypatch.setattr("app.rag.real.bm25", lambda *args, **kwargs: [])
+    rag.index.search.side_effect = lambda *args, **kwargs: []
+    hits = rag.retrieve(scope, "ax-8872处理好了吗", filters=a)
+    assert len(hits) == 1 and "已归还" in hits[0]["chat"]["excerpt"]
+    assert not rag.retrieve(
+        scope, "ax-8872处理好了吗", filters=dict(a, sender="张老师")
+    )
+    rag.reranker.score.assert_not_called()

@@ -20,7 +20,6 @@ from app.contracts import (
     Repository,
     Scope,
 )
-
 from app.core.timefmt import parse_time
 
 from .chat import ChatPool
@@ -179,7 +178,10 @@ class RealRagService:
     def retrieve_many(self, scope, query, parts):
         # Share the query embedding only within this request, never across accounts.
         vectors = []
-        return [self.diagnose(scope, query, filters=part, vectors=vectors)[0] for part in parts]
+        return [
+            self.diagnose(scope, query, top_k=7 if part else 3, filters=part, vectors=vectors)[0]
+            for part in parts
+        ]
 
     def diagnose(self, scope, query, top_k=3, filters=None, *, vectors=None):
         trace = {"bm25": [], "milvus": [], "rrf": {}, "rerank": {}}
@@ -216,7 +218,7 @@ class RealRagService:
             cid for cid, doc in matches if cid in ready and ready[cid]["doc_id"] == doc
         ][:10]
         fused = trace["rrf"] = rrf(trace["bm25"], trace["milvus"])
-        if not fused:
+        if not fused and not pool:
             return [], trace
         # Recall once per block, then rank each authorized message separately.
         # A matching message must not lend its score to adjacent conversation.
@@ -228,7 +230,7 @@ class RealRagService:
             texts = list(slices.values())
         else:
             texts = [ready[cid]["text"] for cid in fused]
-        scores = execute(self.reranker.score, query, texts)
+        scores = execute(self.reranker.score, query, texts) if texts else []
         if len(scores) != len(texts) or not all(map(math.isfinite, scores)):
             raise ContractError("MODEL_UNAVAILABLE", "重排分数无效")
         if pool:
@@ -303,7 +305,9 @@ class RealRagService:
             (
                 "聊天摘录按原始时间排列，先核对事项和发送人，说明原通知和后续改期依据。"
                 "相对日期以消息发送时的北京时间为准，有明确依据时列出原截止日期和变更后的绝对日期。范围受限时只说明所选范围内的结论。"
-                "不同事项、含糊日期或矛盾通知须请用户核对，不推测，不声称已经设置提醒。"
+                "区分不同组别、事项和版本。只回答用户问到的细节，逐项核对，避免附带无关的变更历史，结合相邻问答补全省略的主语，不把提问当结论。"
+                "同一事项明确的后续更正、改用、取消或最终确认取代旧说法，先答最新有效结论，再说明依据。未变更的细节沿用原通知。"
+                "只有缺少证据、含糊日期或无法判断先后的冲突才请用户核对。不推测，不声称已经设置提醒。"
             )
             if any(s["type"] == "chat" for s in sources)
             else ""

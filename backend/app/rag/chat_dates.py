@@ -33,7 +33,14 @@ class Window:
 
 
 def normalize(text):
-    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).strip("。!?？！")
+    text = unicodedata.normalize("NFKC", text)
+    # Keep day and hour separate before removing whitespace from ISO dates.
+    text = re.sub(
+        r"(?<!\d)([12]\d{3})[-/.](\d{1,2})[-/.](\d{1,2})(?:\s+|T)(?=\d{1,2}[:点时])",
+        r"\1年\2月\3日",
+        text,
+    )
+    text = re.sub(r"\s+", "", text).strip("。!?？！")
     text = re.sub(
         r"[二一][零〇一二三四五六七八九]{3}(?=年)",
         lambda m: "".join(str(NUM.index(c)) for c in m[0].replace("〇", "零")),
@@ -116,11 +123,78 @@ def relative_point(match, today):
     return start, start + DAY
 
 
+CLOCK = re.compile(
+    r"(凌晨|早上|上午|中午|下午|傍晚|晚上)?(\d{1,2})(?::(\d{1,2})|[点时](半|一刻|三刻|\d{1,2}分?)?)"
+)
+
+
+def clock_offset(match, period=None):
+    period = match[1] or period
+    hour = int(match[2])
+    token = (match[3] or match[4] or "0").rstrip("分")
+    minute = {"半": 30, "一刻": 15, "三刻": 45}.get(token)
+    if minute is None:
+        minute = int(token)
+    if (
+        period in ("下午", "傍晚", "晚上")
+        and hour < 12
+        or period == "中午"
+        and hour < 6
+    ):
+        hour += 12
+    if period in ("凌晨", "上午") and hour == 12:
+        hour = 0
+    if hour > 23 or minute > 59:
+        raise ValueError("时间无效，请核对小时和分钟。")
+    return timedelta(hours=hour, minutes=minute)
+
+
+def clock_range(tail, day):
+    """Explicit clocks on one day. Include the specified end minute in ranges."""
+    first = CLOCK.match(tail)
+    if not first:
+        for period, (a, b) in {
+            "凌晨": (0, 6),
+            "早上": (6, 12),
+            "上午": (6, 12),
+            "中午": (11, 14),
+            "下午": (12, 18),
+            "晚上": (18, 24),
+        }.items():
+            if tail.startswith(period):
+                return day + timedelta(hours=a), day + timedelta(hours=b), len(period)
+        return None
+    a = day + clock_offset(first)
+    end = first.end()
+    sep = re.match(RANGE, tail[end:])
+    if sep:
+        last = CLOCK.match(tail, end + sep.end())
+        if not last:
+            raise ValueError("请补全结束时间。")
+        b = day + clock_offset(last, first[1])
+        if b < a:
+            raise ValueError("结束时间早于开始时间，请核对时间范围。")
+        return a, b + timedelta(minutes=1), last.end()
+    side = re.match("以前|之前|以后|之后|前|后|以来|起", tail[end:])
+    if side:
+        end += side.end()
+        if "前" in side[0]:
+            return day, a, end
+        return (
+            a + (timedelta(seconds=1) if "后" in side[0] else timedelta()),
+            day + DAY,
+            end,
+        )
+    unit = timedelta(minutes=1) if first[3] or first[4] else timedelta(hours=1)
+    return a, a + unit, end
+
+
 def extract_window(text, now, previous=None):
     """Return residual text and a window. Avoid turning a due date into a send date."""
     today = now.astimezone(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0)
+    text = re.sub(r"(?<=[点时])零(?=[一二三四五六七八九]分)", "", text)
     text = re.sub(
-        r"([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=月|日|号|天|条)",
+        r"([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=月|日|号|天|条|点|时|分)",
         lambda m: str(number(m[0])),
         text,
     )
@@ -128,6 +202,22 @@ def extract_window(text, now, previous=None):
         [*POINT.finditer(text), *RELATIVE.finditer(text)], key=lambda m: m.start()
     )
     if not points:
+        if previous and previous.end - previous.start == DAY:
+            match = re.match(
+                r"(?:那|换成|改成)?(?=(?:上午|早上|中午|下午|晚上|凌晨)?\d{1,2}[:点时])",
+                text,
+            )
+            if match:
+                time = clock_range(text[match.end() :], previous.start)
+                if time:
+                    a, b, offset = time
+                    end = match.end() + offset
+                    return text[end:], Window(
+                        a,
+                        b,
+                        previous.start.strftime("%Y年%m月%d日")
+                        + text[match.end() : end],
+                    )
         return text, None
     first = points[0]
     pos, end = first.span()
@@ -161,6 +251,14 @@ def extract_window(text, now, previous=None):
         r"截止(?:到|日期是|时间为)?$|改到$|延期至$", text[:pos]
     ):
         return text, None
+    clock = clock_range(text[end:], start) if stop - start == DAY else None
+    if clock:
+        start, stop, offset = clock
+        end += offset
+        if DEADLINE.match(text[end:]):
+            return text, None
+        if start >= stop:
+            raise ValueError("请核对时间范围。")
     ongoing = re.match(r"至今|到现在|以来", text[end:])
     if ongoing:
         stop = today + DAY

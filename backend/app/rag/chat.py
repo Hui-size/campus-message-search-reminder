@@ -6,12 +6,32 @@ from datetime import datetime
 from app.contracts import ChatFilters, ChatReader, ContractError, Scope
 
 CHANGE = re.compile(
-    r"改到|改为|改至|调整为|推迟|延期|延至|提前|取消|更正|不再|另行通知"
+    r"改到|改为|改至|调整为|推迟|延期|延至|提前|取消|更正|不再|另行通知|改用|关闭|不变|调整至|变更|最终|重新确认"
 )
-DETAIL = re.compile(r"交到|上传至|发到|格式|地点|链接|邮箱|平台|学习通")
+DETAIL = re.compile(
+    r"交到|上传至|发到|格式|地点|链接|邮箱|平台|学习通|命名|文件名|模板|封面|分钟|纸质|附件"
+)
 ACTION = re.compile(r"提交|报名|答辩|集合|开会|考试|上交|缴费|截止")
 GROUP = re.compile(r"[一二三四五六七八九十红黄蓝绿白黑甲乙丙丁A-Z0-9]组")
-TOPIC = re.compile(r"报告|作业|答辩|报名|论文|考试|会议|材料|申请|缴费|比赛|实验|项目")
+TOPIC = re.compile(
+    r"报告(?!厅)|作业|答辩|报名|论文|考试|会议|申请|缴费|比赛|实验(?!楼)|项目|运动会|迎新|修订版|彩排"
+)
+QUESTION = re.compile(r"[?？]|吗[。！]?$|怎么办|哪[个里儿]|多少|是否|有没有")
+FACETS = tuple(
+    map(
+        re.compile,
+        (
+            r"地点|哪里|哪儿|在哪|位置|教室|会场|楼|室|厅",
+            r"时间|几点|何时|哪天|截止|日期|[时点]|\d[:：]\d",
+            r"交到|交哪|发到|上传|平台|提交方式|邮箱|链接|怎么交",
+            r"格式|类型|PDF|Word|压缩包",
+            r"命名|文件名|名字|叫啥",
+            r"封面|模板|样式",
+            r"多久|时长|分钟|多长",
+            r"纸质|打印|电脑|携带|带什么",
+        ),
+    )
+)
 UNCERTAIN = re.compile(r"待定|另行通知|可能|也许|下周再|暂缓|取消|不确定")
 
 
@@ -181,72 +201,195 @@ class ChatPool:
         def meta(i):
             return self.pairs[i][1]
 
-        indices = list(range(len(self.pairs)))
-        seeds = [
-            i for i in indices if score(i) >= threshold and compatible(query, text(i))
-        ]
-        if not seeds:
-            return []
-        seeds.sort(key=lambda i: (-len(terms(query) & terms(text(i))), -score(i), i))
-        # Look for a task and its amendments, not just the highest scoring fragment.
-        anchor = next(
-            (i for i in seeds if ACTION.search(text(i)) or CHANGE.search(text(i))),
-            seeds[0],
-        )
-        sender = meta(anchor)["sender"]
-        related = []
+        indices = range(len(self.pairs))
+        query_terms = terms(query)
+        groups = set(GROUP.findall(query))
+        topics = set(TOPIC.findall(query))
+        facets = [pattern for pattern in FACETS if pattern.search(query)]
+        codes = set(re.findall(r"\b[a-z]+-?\d+\b", query.casefold(), flags=re.ASCII))
+        overlaps = {}
+        seeds = []
+        # A second pass over scoped slices recovers exact entities that fell
+        # outside the vector/BM25 cut. Never infer relevance from a group alone.
         for i in indices:
-            if (
-                meta(i)["sender"] != sender
-                or not compatible(text(anchor), text(i))
-                or not compatible(query, text(i))
-            ):
+            body = text(i)
+            if not compatible(query, body):
                 continue
+            shared = query_terms & terms(body)
+            strong = bool(
+                codes
+                and codes.intersection(
+                    re.findall(r"\b[a-z]+-?\d+\b", body.casefold(), flags=re.ASCII)
+                )
+            )
             if (
-                i == anchor
-                or terms(text(anchor)) & terms(text(i))
+                score(i) >= threshold
+                or strong
                 or (
-                    abs(i - anchor) <= 2
-                    and CHANGE.search(text(i))
-                    and not TOPIC.search(text(i))
+                    groups.intersection(shared)
+                    and not TOPIC.search(body)
+                    and (CHANGE.search(body) or any(p.search(body) for p in facets))
+                )
+                or (
+                    len(shared - groups) >= 2
+                    and any(
+                        query[j : j + 3] in body and query[j : j + 2] in shared
+                        for j in range(len(query) - 2)
+                    )
                 )
             ):
-                related.append(i)
-        changes = [i for i in related if CHANGE.search(text(i))]
-        originals = [i for i in related if ACTION.search(text(i)) and i not in changes]
-        main = originals[0] if originals else anchor
-        details = [
-            i
-            for i in indices
-            if meta(i)["sender"] == sender
-            and 0 < i - main <= 3
-            and DETAIL.search(text(i))
-            and not CHANGE.search(text(i))
-            and compatible(text(main), text(i))
-            and compatible(query, text(i))
-            and (
-                datetime.fromisoformat(meta(i)["sent_at"])
-                - datetime.fromisoformat(meta(main)["sent_at"])
-            ).total_seconds()
-            <= 3600
-        ]
-        priority = (
-            ([changes[-1], main] if changes else [anchor, main])
-            + changes[::-1]
-            + details
-            + seeds
-        )
-        chosen = list(dict.fromkeys(priority))[:limit]
+                overlaps[i] = shared
+                seeds.append(i)
+        if not seeds:
+            return []
+
+        def rank(i):
+            body = text(i)
+            return (
+                len(overlaps[i] - groups)
+                + 2 * len(groups.intersection(GROUP.findall(body)))
+                + 2 * len(topics.intersection(TOPIC.findall(body)))
+                + sum(bool(p.search(body)) for p in facets)
+                + score(i)
+                - int(bool(QUESTION.search(body)))
+            )
+
+        seeds.sort(key=rank, reverse=True)
+        chosen = []
+        used = set()
+
+        def add(i):
+            key = (meta(i)["msg_id"], text(i))
+            if key not in used and len(chosen) < limit:
+                chosen.append(i)
+                used.add(key)
+
+        # Reserve evidence for every explicitly compared group before filling
+        # remaining slots. Only carry a thread across nearby, compatible replies.
+        for group in dict.fromkeys(GROUP.findall(query)):
+            options = [
+                i for i in seeds if group in text(i) and not QUESTION.search(text(i))
+            ]
+            if options:
+                add(options[0])
+                if len(groups) > 1 or CHANGE.search(query):
+                    amendments = [i for i in options if CHANGE.search(text(i))]
+                    if amendments:
+                        add(max(amendments))
+
+        anchor = seeds[0]
+        add(anchor)
+        primary = set(TOPIC.findall(text(anchor))) & topics
+        specific = overlaps[anchor] - groups - topics
+        qualifiers = {
+            query[m.start() - 2 : m.start()]
+            for m in TOPIC.finditer(query)
+            if m.start() >= 2
+            and query[m.start() - 2 : m.start()] in specific
+            and query[m.start() - 2 : m.start()] in text(anchor)
+            and not groups
+        }
+
+        def connected(i):
+            if i == anchor or query.strip() in text(i):
+                return True
+            body = text(i)
+            if not compatible(query, body):
+                return False
+            shared = terms(body) & query_terms
+            if groups and not groups.intersection(GROUP.findall(body)):
+                return False
+            if qualifiers and not shared.intersection(qualifiers):
+                return False
+            if (
+                groups
+                and not TOPIC.search(body)
+                and (CHANGE.search(body) or any(p.search(body) for p in facets))
+            ):
+                return True
+            if topics and not topics.intersection(TOPIC.findall(body)):
+                return False
+            if primary and not primary.intersection(TOPIC.findall(body)):
+                return False
+            if (
+                not groups
+                and not topics
+                and len(specific) > 1
+                and len(shared & specific) < 2
+            ):
+                return False
+            return bool(shared & specific or shared & topics or shared & groups)
+
+        chain = [i for i in indices if not QUESTION.search(text(i)) and connected(i)]
+        events = [i for i in chain if ACTION.search(text(i)) or CHANGE.search(text(i))]
+        if events:
+            add(events[-1])
+            add(events[0])
+            for i in reversed(events):
+                if CHANGE.search(text(i)):
+                    add(i)
+
+        context = set(chain)
+        # Adjacent answers can omit the original subject. Stop at another
+        # explicit topic/group, even if the same person posted both notices.
+        for i in (
+            list(dict.fromkeys(chosen + chain))[:24]
+            if topics or groups or len(facets) > 1
+            else []
+        ):
+            for j in range(i + 1, min(i + 5, len(self.pairs))):
+                body = text(j)
+                delta = datetime.fromisoformat(
+                    meta(j)["sent_at"]
+                ) - datetime.fromisoformat(meta(i)["sent_at"])
+                if (
+                    delta.total_seconds() > 86400
+                    or not compatible(query, body)
+                    or not compatible(text(i), body)
+                ):
+                    break
+                reply = QUESTION.search(text(j - 1)) and delta.total_seconds() <= 3600
+                if reply or (
+                    meta(j)["sender"] == meta(i)["sender"]
+                    and (DETAIL.search(body) or CHANGE.search(body))
+                ):
+                    context.add(j)
+                    if reply and (groups or facets):
+                        context.add(j - 1)
+        # Fill missing requested details from the scoped thread before
+        # falling back to lower-scoring semantic matches.
+        for facet in facets:
+            options = [
+                i
+                for i in sorted(context, reverse=True)
+                if facet.search(text(i)) and not QUESTION.search(text(i))
+            ]
+            if options:
+                add(options[0])
+        for i in sorted(context, reverse=True):
+            if not QUESTION.search(text(i)) and (
+                CHANGE.search(text(i)) or DETAIL.search(text(i))
+            ):
+                add(i)
+        for i in seeds:
+            if i in context or (
+                not groups and not topics and rank(i) >= rank(anchor) - 1
+            ):
+                add(i)
+        for i in sorted(context, reverse=True):
+            if QUESTION.search(text(i)) and i + 1 in context:
+                add(i)
+                add(i + 1)
         hits = []
         for i in sorted(chosen):
             chunk, cite = self.pairs[i]
             hits.append(
-                dict(
-                    chunk=chunk,
-                    chat=dict(cite, ref=len(hits) + 1),
-                    rrf_score=fused.get(chunk["chunk_id"], 0.0),
-                    rerank_score=float(score(i)),
-                )
+                {
+                    "chunk": chunk,
+                    "chat": dict(cite, ref=len(hits) + 1),
+                    "rrf_score": fused.get(chunk["chunk_id"], 0.0),
+                    "rerank_score": float(score(i)),
+                }
             )
         return hits
 

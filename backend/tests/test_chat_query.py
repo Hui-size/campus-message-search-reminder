@@ -191,3 +191,56 @@ def test_cloud_intent_is_read_only(raw, kind):
         clarify(SimpleNamespace(stream=stream), "群里的话痨冠军花落谁家", result)
     )
     assert result.kind == kind
+
+
+@pytest.mark.parametrize(
+    "expr", ["上午十点半之后", "10:30以后", "10时30分后", "10:30到11:30", "上午十一点"]
+)
+def test_clock_ranges(conversation, expr):
+    _, refs = conversation(f"2017年1月1日{expr}有多少条消息")
+    assert [r["sender"] for r in refs] == ["叶青"]
+
+
+def test_operations(conversation):
+    assert (
+        "叶青（1 条）"
+        in conversation("2017年发言最少的人是谁")[0].splitlines()[1].split("、")[0]
+    )
+    assert (
+        "1 条"
+        in conversation("2017年1月1日至2日唐宁平均每天发了几条消息")[0].splitlines()[1]
+    )
+    assert "1 条" in conversation("那二月份呢", "2017年唐宁有多少条消息")[0]
+    assert plan("那三月份呢", "2017年谁最活跃").kind == "ranking"
+    assert plan("昨天25:30之后发的消息").error
+    assert plan("明天下午三点截止的作业").window is None
+
+
+def test_rank_direction_and_limit(conversation):
+    text, refs = conversation("2017年发言量倒数第一名")
+    assert "叶青 1 条" in text and len(refs) == 1
+    assert "唐宁 3 条" in conversation("2017年消息数量前1名")[0]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "2024年6月1日上午八点零三分到八点零九分",
+        "2024/06/01 08:03-08:09",
+        "2024-06-01T08:03至08:09",
+    ],
+)
+def test_exact_minutes(q):
+    w = plan(q + "有多少条消息").window
+    assert w.start.isoformat() == "2024-06-01T08:03:00+08:00"
+    assert w.end.isoformat() == "2024-06-01T08:10:00+08:00"
+
+
+def test_day_context_and_limits():
+    q = plan("那下午两点以后呢", "昨天唐宁发了几条消息")
+    assert q.kind == "count" and q.senders == ("唐宁",)
+    assert q.window.start.isoformat() == "2026-12-25T14:00:01+08:00"
+    assert plan("2019年谁说话最少").ascending
+    assert plan("昨天14:30至12:00有多少条消息").error
+    assert plan("昨天15:70有几条消息").error
+    assert plan("昨天晚上的消息").window.start.hour == 18

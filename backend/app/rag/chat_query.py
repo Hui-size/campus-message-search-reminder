@@ -10,7 +10,7 @@ from app.contracts import ContractError
 from app.core.timefmt import BEIJING
 
 from .chat import bounds, question_scopes
-from .chat_dates import Window, extract_window, normalize
+from .chat_dates import Window, extract_window, normalize, number
 
 
 @dataclass
@@ -21,6 +21,9 @@ class Lookup:
     keyword: str = ""
     limit: int = 10
     ordinal: int = 0
+    ascending: bool = False
+    rank_limit: int = 0
+    average: str = ""
     follow: bool = False
     error: str = ""
     compare: tuple[Window, ...] = ()
@@ -118,7 +121,7 @@ def parse_one(question, names, now, prior):
     text = LEAD.sub("", text)
     if lookup.follow:
         text = re.sub(
-            r"^(?:那年|那|换成|换到|再看|改成|其中|这些|那些|他|她|这段时间|同一时间|当时)",
+            r"^(?:那年|那份|那|换成|换到|再看|改成|其中|这些|那些|他|她|这段时间|同一时间|当时)",
             "",
             text,
         )
@@ -186,10 +189,41 @@ def parse_one(question, names, now, prior):
             text = text[len(unknown[1]) :]
     if fact and not lookup.ordinal and not order and not lookup.keyword:
         return lookup
+    rank = re.search(
+        r"(?:倒数第?|前|后|最[多少]的?)([一二两三四五六七八九十]{1,3}|\d{1,3})(?:名|位|个(?:人)?|人|$)",
+        raw,
+    )
+    activity = re.search(r"发言|消息|活跃|聊天|说话|发帖|信息|刷屏|冒泡", raw)
+    lookup.ascending = bool(
+        re.search(
+            "最少|最低|最不活跃|倒数|从少到多|升序|后[一二三四五六七八九十0-9]+名", raw
+        )
+    )
+    if rank and activity and not order and not lookup.ordinal:
+        try:
+            lookup.rank_limit = number(rank[1])
+        except ValueError:
+            lookup.error = "请用数字表示排名人数。"
+            return lookup
+        if not 1 <= lookup.rank_limit <= 50:
+            lookup.error = "一次可查看 1 至 50 名，请调整人数。"
+            return lookup
+    if re.search("人均|平均每人|每人平均|平均每个(?:人|同学)", raw):
+        lookup.average = "人"
+    elif re.search("日均|平均每天|每天平均|平均每日|每日平均|一天平均|平均一天", raw):
+        lookup.average = "天"
     if lookup.ordinal:
         lookup.kind = "first" if lookup.ordinal > 0 else "last"
     elif lookup.compare:
         lookup.kind = "compare"
+    elif lookup.average and activity:
+        lookup.kind = "average"
+    elif re.search(r"按月|每个月|各月|每月|哪个月|分月", raw) and re.search(
+        "多少|数量|最[多少]|统计|几条|分布", raw
+    ):
+        lookup.kind = "monthly"
+    elif activity and (lookup.rank_limit or lookup.ascending) and not order:
+        lookup.kind = "ranking"
     elif lookup.keyword:
         lookup.kind = "people" if "谁" in raw else "keyword"
     elif TASKS.search(raw):
@@ -198,10 +232,6 @@ def parse_one(question, names, now, prior):
         lookup.kind = "ranking"
     elif PEOPLE.search(raw):
         lookup.kind = "people"
-    elif re.search(r"按月|每个月|各月|每月|哪个月|分月", raw) and re.search(
-        "多少|数量|最[多少]|统计|几条|分布", raw
-    ):
-        lookup.kind = "monthly"
     elif order:
         lookup.kind = "first" if order[1] in ("最早", "最先", "第1", "前") else "last"
     elif COUNT.search(raw) and re.search(
@@ -229,6 +259,9 @@ def parse_one(question, names, now, prior):
     ):
         lookup.kind = prior.kind
         lookup.limit = prior.limit
+        lookup.rank_limit = prior.rank_limit
+        lookup.ascending = prior.ascending
+        lookup.average = prior.average
         lookup.ordinal = prior.ordinal
         lookup.keyword = prior.keyword
     if (
