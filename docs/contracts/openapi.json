@@ -3615,6 +3615,16 @@
               "delete_failed"
             ]
           },
+          "index_progress": {
+            "description": "当前服务进程中已写入和需写入的知识块数，仅在索引期间提供",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["completed", "total"],
+            "properties": {
+              "completed": { "type": "integer", "minimum": 0 },
+              "total": { "type": "integer", "minimum": 1 }
+            }
+          },
           "error_code": {
             "anyOf": [
               {

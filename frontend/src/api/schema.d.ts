@@ -561,6 +561,11 @@ export interface components {
             size_bytes: number;
             /** @enum {string} */
             status: "pending" | "parsing" | "indexing" | "ready" | "failed" | "deleting" | "delete_failed";
+            /** @description 当前服务进程中已写入和需写入的知识块数，仅在索引期间提供 */
+            index_progress?: {
+                completed: number;
+                total: number;
+            };
             error_code: string | null;
             error_message: string | null;
             /** Format: date-time */

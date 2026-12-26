@@ -72,7 +72,11 @@ try {
       firstDetailReads++;
       if (!retried) {
         if (firstDetailReads <= 2) {
-          envelope.data = { ...envelope.data, status: "pending" };
+          envelope.data = {
+            ...envelope.data,
+            status: "indexing",
+            index_progress: { completed: 8, total: 780 },
+          };
         } else {
           envelope.data = {
             ...envelope.data,
@@ -118,10 +122,27 @@ try {
   await click("导入文本");
   const status = page.locator(".import-status");
   await status.getByText("处理中", { exact: false }).waitFor();
+  await status.getByText("已索引 8 / 780", { exact: false }).waitFor();
   await status.getByText("处理失败", { exact: true }).waitFor();
   await status.getByText("索引暂不可用（测试模拟）").waitFor();
   assert.ok(firstDetailReads >= 3, "应先经历处理中再轮询到失败终态");
 
+  // Reload with a failed batch in the document list. Do not retry without a click.
+  await page.route("**/api/documents?kb_id=*", async (route) => {
+    const response = await route.fetch();
+    const envelope = await response.json();
+    for (const d of envelope.data) {
+      if (!retried && d.doc_id === firstImport.doc_id) {
+        d.status = "failed";
+        d.error_code = "MODEL_UNAVAILABLE";
+        d.error_message = "云端向量服务限流，请稍后重试";
+      }
+    }
+    await route.fulfill({ response, json: envelope });
+  });
+  await page.reload();
+  await status.getByText("云端向量服务限流，请稍后重试").waitFor();
+  assert.equal(retried, false);
   await status.getByRole("button", { name: "重试处理" }).click();
   await status.getByText("已可用", { exact: true }).waitFor();
   assert.equal(retried, true);

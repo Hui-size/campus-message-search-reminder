@@ -863,52 +863,7 @@ function pick() {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 690px) {
-  .doc-query {
-    min-width: 0;
-    flex: 1;
-  }
-  .doc-tools {
-    gap: 6px;
-  }
-  .doc-tools .tool {
-    padding: 0 6px;
-    min-width: 0;
-    font-size: 13px;
-  }
-  .doc-tools .tool svg,
-  .doc-refresh span,
-  .doc-kind {
-    display: none;
-  }
-  .doc-grid {
-    grid-template-columns: minmax(0, 1fr) 70px 28px;
-  }
-  .doc-act .run-doc,
-  .doc-heading .doc-act,
-  .inspecting .doc-scroll {
-    display: none;
-  }
-  .doc-detail {
-    width: 100%;
-    min-width: 0;
-    border: 0;
-  }
-  .doc-library .doc-tabs {
-    font-size: 14px;
-  }
-  .doc-note {
-    font-size: 11px;
-  }
-  .doc-row .doc-name {
-    gap: 6px;
-  }
-  #document-actions button {
-    padding: 0 7px;
-    font-size: 13px;
-  }
-}
-@media (min-width: 691px) and (max-height: 700px) {
+@media (max-height: 700px) {
   .doc-row {
     height: 48px;
   }

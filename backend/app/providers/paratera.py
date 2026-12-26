@@ -2,12 +2,28 @@
 
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
+from email.utils import parsedate_to_datetime
+from threading import Lock
 
 from httpx import HTTPError
-from openai import OpenAIError
+from openai import OpenAIError, RateLimitError
 
 from app.contracts import ContractError
+
+
+def retry_seconds(headers, fallback):
+    try:
+        if "retry-after-ms" in headers:
+            return max(1, float(headers["retry-after-ms"]) / 1000)
+        value = headers["retry-after"]
+        try:
+            return max(1, float(value))
+        except ValueError:
+            return max(1, parsedate_to_datetime(value).timestamp() - time.time())
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return fallback
 
 
 class Paratera:
@@ -31,6 +47,9 @@ class Paratera:
         }
         if http_clients:
             common.update(http_client=http_clients[0], http_async_client=http_clients[1])
+        self._import_lock = Lock()
+        self._next_request = 0.0
+        self._interval = 1.25
         self.encoder = OpenAIEmbeddings(
             model=required("EMBEDDING_MODEL"),
             check_embedding_ctx_length=False,
@@ -46,6 +65,45 @@ class Paratera:
 
     def embed_sync(self, texts: list[str]) -> list[list[float]]:
         return self.encoder.embed_documents(texts)
+
+    def embed_import(self, texts: list[str]) -> list[list[float]]:
+        result = []
+        for start in range(0, len(texts), self.encoder.chunk_size):
+            batch = texts[start:start + self.encoder.chunk_size]
+            with self._import_lock:
+                result.extend(self._embed_batch(batch))
+        return result
+
+    def _embed_batch(self, batch):
+        # A later import should not inherit a slow schedule indefinitely.
+        if time.monotonic() - self._next_request > 300:
+            self._interval = 1.25
+        for attempt in range(5):
+            wait = self._next_request - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._next_request = time.monotonic() + self._interval
+            try:
+                return self.encoder.embed_documents(batch)
+            except RateLimitError as exc:
+                quota_codes = ("insufficient_quota", "billing_hard_limit_reached",
+                               "insufficient_balance")
+                if exc.code in quota_codes or exc.type in quota_codes:
+                    raise ContractError(
+                        "MODEL_UNAVAILABLE",
+                        "云端向量服务额度不足，请检查余额或配额后重试",
+                    ) from None
+                delay = retry_seconds(exc.response.headers, min(60, 15 * 2**attempt))
+                self._interval = min(8.0, self._interval * 1.5)
+                if attempt == 4 or delay > 120:
+                    raise ContractError(
+                        "MODEL_UNAVAILABLE",
+                        "云端向量服务限流，请稍后重试。若反复失败，请检查服务配额和余额",
+                    ) from None
+                logging.getLogger(__name__).warning(
+                    "Embedding HTTP 429: retry %d/4 after %.1fs", attempt + 1, delay
+                )
+                self._next_request = time.monotonic() + delay
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         try:

@@ -61,6 +61,21 @@ class MilvusIndex:
             c.load_collection(self.name, timeout=30)
             self.loaded = True
 
+    def indexed_ids(self, key, ids):
+        """Only resume immutable SQL chunks owned by this exact document."""
+        self.ensure()
+        found = set()
+        for start in range(0, len(ids), 128):
+            rows = self.client.get(
+                self.name, ids=ids[start:start + 128], output_fields=list(FIELDS),
+                consistency_level="Strong", timeout=15,
+            )
+            for row in rows:
+                if any(row[k] != key[k] for k in FIELDS[1:]):
+                    raise ValueError("chunk_id belongs to another document")
+                found.add(row["chunk_id"])
+        return found
+
     def upsert(self, rows):
         self.ensure()
         total = 0

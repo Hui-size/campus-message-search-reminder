@@ -108,6 +108,66 @@ def test_real_chat_scope_time_and_error_stream(cloud):
     assert len(history.json()["data"]) == 2
 
 
+def test_sender_overview_calendar_year(cloud):
+    c, kb, index, provider = cloud
+    source = c.post("message-sources", json=dict(kb_id=kb, name="课程", kind="group")).json()["data"]["source_id"]
+    text = "\n".join([
+        "2016-12-31 23:59 | 唐宁 | 前一年",
+        "2017-01-01 00:00 | 唐宁 | 元旦安排",
+        "2017-01-01 00:01 | 李明 | 其他人正文",
+        "2017-12-31 23:59 | 唐宁 | 年末通知",
+        "2018-01-01 00:00 | 唐宁 | 下一年",
+    ])
+    c.post("chat-imports", data=dict(kb_id=kb, source_id=source, text=text))
+    conv = c.post("chat/conversations", json=dict(kb_id=kb, title="课程")).json()["data"]
+
+    def ask(question, **filters):
+        data = dict(kb_id=kb, conversation_id=conv["conversation_id"], mode="local",
+                    question=question, filters=dict(source_id=source, **filters))
+        result = c.post("chat/stream", json=data).text
+        assert "event: done" in result
+        return result
+
+    answer = ask("2017年唐宁说了什么内容")
+    assert "唐宁共发了 2 条" in answer and "元旦安排" in answer and "年末通知" in answer
+    assert not any(t in answer for t in ("前一年", "下一年", "其他人正文"))
+    partial = ask("唐宁在2017年说了什么？", start_at="2017-02-01T00:00:00+08:00")
+    assert "年末通知" in partial and "元旦安排" not in partial
+    assert "没有交集" in ask("2017年唐宁说了什么", end_at="2017-01-01T00:00:00+08:00")
+    assert "没有找到" in ask("2017年唐宁说了什么", sender="李明")
+    index.search.assert_not_called()
+
+
+def test_import_progress_visible_only_while_indexing(cloud):
+    c, kb, index, provider = cloud
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, finish = Event(), Event()
+
+    def pause(texts):
+        entered.set()
+        assert finish.wait(timeout=15)
+        return [[0.] * 2048 for _ in texts]
+
+    provider.embed_sync.side_effect = pause
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(c.post, "documents", data={"kb_id": kb},
+                              files={"file": ("a.txt", b"test")})
+        try:
+            assert entered.wait(timeout=10)
+            rows = c.get("documents", params={"kb_id": kb}).json()["data"]
+            path = "documents/" + rows[0]["doc_id"]
+            current = c.get(path).json()["data"]
+            assert current["status"] == "indexing"
+            assert current["index_progress"] == {"completed": 0, "total": 1}
+        finally:
+            finish.set()
+        assert request.result().status_code == 202
+    ready = c.get(path).json()["data"]
+    assert ready["status"] == "ready" and "index_progress" not in ready
+
+
 def test_real_attachment_retry_and_delete(cloud):
     c, kb, index, _ = cloud
     index.upsert.side_effect = [TimeoutError(), 1]

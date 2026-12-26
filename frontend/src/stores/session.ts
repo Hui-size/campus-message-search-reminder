@@ -7,6 +7,9 @@ export const useSession = defineStore("session", {
   }),
   actions: {
     setToken(value: string) {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith("message-dates:")) sessionStorage.removeItem(key);
+      }
       this.cloudAllowed = false;
       this.token = value;
       this.kb = "";

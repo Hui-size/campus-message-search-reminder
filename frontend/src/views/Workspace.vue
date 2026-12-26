@@ -69,12 +69,10 @@ const inbox = ref<InstanceType<typeof Inbox>>();
 const reminders = ref<Model["Reminder"][]>([]);
 const messageCount = ref(0);
 const sync = ref("正在加载");
-const menuOpen = ref(false);
 const loadFailed = ref(false);
 function navigate(name: string) {
   if (tab.value !== name) input.value = "";
   tab.value = name;
-  menuOpen.value = false;
 }
 let alive = true,
   loadSerial = 0,
@@ -238,7 +236,6 @@ async function load() {
 
 async function select(k: string) {
   if (k && k === session.kb && inbox.value) {
-    menuOpen.value = false;
     await reloadWorkspace();
     return;
   }
@@ -253,7 +250,6 @@ async function select(k: string) {
   messageCount.value = 0;
   reminders.value = [];
   sync.value = "正在加载";
-  menuOpen.value = false;
   session.kb = k;
   group.value = sender.value = start.value = end.value = "";
   reportSource.value = reportStart.value = reportEnd.value = "";
@@ -672,7 +668,6 @@ onBeforeUnmount(() => {
 <template>
   <main class="workspace">
     <CampusNav
-      :class="{ expanded: menuOpen }"
       :tab="tab"
       :pages="pages"
       :libraries="libraries"
@@ -717,21 +712,8 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </CampusNav>
-    <button
-      v-if="menuOpen"
-      class="nav-scrim"
-      aria-label="关闭导航"
-      @click="menuOpen = false"
-    />
     <section class="workpane">
       <header class="topline">
-        <button
-          class="plain mobile-menu"
-          aria-label="展开导航"
-          @click="menuOpen = true"
-        >
-          <Glyph name="menu" />
-        </button>
         <h2>{{ currentLibrary?.name || "校园工作空间" }}</h2>
         <span class="slash">/</span>
         <strong>{{ currentLibrary ? pages[tab] : "知识库" }}</strong>
@@ -776,6 +758,7 @@ onBeforeUnmount(() => {
         <template v-if="currentLibrary">
           <Inbox
             ref="inbox"
+            :documents="docs"
             @resolved="resolved"
             :groups="groups"
             @reminders="(value) => (reminders = value)"

@@ -22,7 +22,6 @@ const paths = {
   trash: "M3 6h18M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7",
   copy: "M9 9h12v12H9zM5 15H3V3h12v2",
   upload: "M12 15V3M7 8l5-5 5 5M3 15v5h18v-5",
-  back: "M20 12H4m7-7-7 7 7 7",
   people:
     "M15 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM3 20a8 6 0 0 1 16 0M18 5q5 3 0 6M20 15q3 1 3 5",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6",
@@ -42,7 +41,6 @@ const paths = {
   settings:
     "M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm4 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
   refresh: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
-  menu: "M4 5h16M4 12h16M4 19h16",
   bell: "M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 21h4",
   edit: "M4 16 16 4a3 3 0 0 1 4 4L8 20l-5 1zM14 6l4 4",
 };

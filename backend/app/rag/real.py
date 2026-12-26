@@ -84,7 +84,9 @@ class RealRagService:
         threshold=0.5,
         *,
         reader: ChatReader | None = None,
+        progress: dict | None = None,
     ):
+        self.progress = progress if progress is not None else {}
         self.reader = reader
         self.repo = repo
         self.index = index
@@ -92,8 +94,11 @@ class RealRagService:
         self.reranker = reranker
         self.threshold = threshold
 
-    def vectors(self, texts):
-        vectors = execute(self.provider.embed_sync, texts)
+    def vectors(self, texts, *, importing=False):
+        embed = self.provider.embed_sync
+        if importing and hasattr(type(self.provider), "embed_import"):
+            embed = self.provider.embed_import
+        vectors = execute(embed, texts)
         if len(vectors) != len(texts) or any(
             len(v) != DIMENSION or not all(map(math.isfinite, v)) for v in vectors
         ):
@@ -112,10 +117,26 @@ class RealRagService:
             seen.add(c["chunk_id"])
         if not seen:
             raise ContractError("NO_TEXT", "没有可索引文本")
+        scope = (key["user_id"], key["kb_id"], key["doc_id"])
+        try:
+            return self._index_batches(key, chunks, seen, scope)
+        finally:
+            self.progress.pop(scope, None)
+
+    def _index_batches(self, key, chunks, seen, scope):
         total = 0
-        for start in range(0, len(chunks), INDEX_BATCH_SIZE):
-            batch = chunks[start : start + INDEX_BATCH_SIZE]
-            vectors = self.vectors([c["text"] for c in batch])
+        batch_size = INDEX_BATCH_SIZE
+        if isinstance(self.index, MilvusIndex):
+            # Commit each cloud request separately. A retry reuses stable chunk IDs.
+            batch_size = 8
+            if len(chunks) > batch_size:
+                done = execute(self.index.indexed_ids, key, list(seen), index=True)
+                chunks = [c for c in chunks if c["chunk_id"] not in done]
+                total = len(seen) - len(chunks)
+        self.progress[scope] = (total, len(seen))
+        for start in range(0, len(chunks), batch_size):
+            batch = chunks[start : start + batch_size]
+            vectors = self.vectors([c["text"] for c in batch], importing=True)
             rows = [
                 dict(key, chunk_id=c["chunk_id"], vector=v)
                 for c, v in zip(batch, vectors, strict=True)
@@ -124,6 +145,7 @@ class RealRagService:
             if count != len(rows):
                 raise ContractError("INDEX_UNAVAILABLE", "写入数量不一致，请重试")
             total += count
+            self.progress[scope] = (total, len(seen))
         return total
 
     def delete_document(self, key: DocumentKey) -> None:
@@ -334,6 +356,7 @@ class RagRuntime:
 
     def __init__(self):
         self.index = self.provider = self.clients = None
+        self.progress = {}
 
     def start(self):
         import httpx
@@ -346,7 +369,8 @@ class RagRuntime:
     def __call__(self, repo, reader):
         if self.index is None:
             raise ContractError("INDEX_UNAVAILABLE", "真实检索服务未启动")
-        return RealRagService(repo, self.index, self.provider, reader=reader)
+        return RealRagService(repo, self.index, self.provider, reader=reader,
+                              progress=self.progress)
 
     async def close(self):
         try:

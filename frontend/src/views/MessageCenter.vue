@@ -11,7 +11,7 @@ import {
 import MediaImport from "../components/MediaImport.vue";
 import Glyph from "../components/Glyph.vue";
 import "./messages.css";
-import { ElMessage, ElDialog } from "element-plus";
+import { ElMessage, ElDialog, ElMessageBox } from "element-plus";
 import { api, notify, cloudRag, type Model } from "../api";
 import { isAbortError, waitForDocument } from "../api/polling";
 import {
@@ -20,9 +20,26 @@ import {
   type ChatRow,
   type Suggestion,
 } from "../api/inbox";
-const props = defineProps<{ kb: string; draftCount: number }>();
+export interface ReadingPosition {
+  scope: string;
+  id: string;
+  scrollTop: number;
+  limit: number;
+  keyword: string;
+  sender: string;
+  exactSender: boolean;
+  descending: boolean;
+}
+const props = defineProps<{
+  position?: ReadingPosition;
+  kb: string;
+  draftCount: number;
+  documents: Model["Document"][];
+}>();
 const emit = defineEmits<{
+  remember: [position: ReadingPosition];
   review: [Suggestion[], ChatRow[], string];
+  manual: [ChatRow[]];
   changed: [];
   purged: [id: string, removed: boolean];
   count: [number];
@@ -40,10 +57,19 @@ const rows = ref<ChatRow[]>([]),
   selected = ref<string[]>([]),
   keyword = ref(""),
   sender = ref(""),
-  day = ref("");
+  exactSender = ref(false),
+  startDay = ref(""),
+  endDay = ref("");
+const senderQuery = computed(() => sender.value.trim().toLowerCase());
+const invalidDates = computed(
+  () => !!endDay.value && startDay.value > endDay.value,
+);
+const filterCount = computed(
+  () =>
+    Number(!!senderQuery.value) + Number(!!(startDay.value || endDay.value)),
+);
 watch(rows, (value) => emit("count", value.length));
 const activeId = ref(""),
-  detailOpen = ref(false),
   expanded = ref(false),
   draftsOpen = ref(!!props.draftCount);
 const readerCollapsed = defineModel<boolean>("readerCollapsed", {
@@ -58,12 +84,10 @@ const toggleLabel = computed(
 function showDrafts() {
   draftsOpen.value = true;
   readerCollapsed.value = false;
-  detailOpen.value = true;
 }
 function toggleDrafts() {
   if (!draftsOpen.value || readerCollapsed.value) return showDrafts();
   draftsOpen.value = false;
-  detailOpen.value = true;
 }
 function toggleMessage(id: string) {
   selected.value = selected.value.includes(id)
@@ -81,6 +105,7 @@ interface ImportJob {
   status: string;
   error: string;
   pollingStopped: boolean;
+  progress?: Model["Document"]["index_progress"];
 }
 const importJob = ref<ImportJob>();
 let listRequest = 0;
@@ -104,8 +129,12 @@ const chronological = computed(() =>
 const visible = computed(() =>
   chronological.value.filter(
     (m) =>
-      (!sender.value || m.sender === sender.value) &&
-      (!day.value || dateKey(m) === day.value) &&
+      (!senderQuery.value ||
+        (exactSender.value
+          ? m.sender === sender.value
+          : m.sender.toLowerCase().includes(senderQuery.value))) &&
+      (!startDay.value || dateKey(m) >= startDay.value) &&
+      (!endDay.value || dateKey(m) <= endDay.value) &&
       m.body.includes(keyword.value.trim()),
   ),
 );
@@ -154,6 +183,13 @@ function preview(body: string) {
 }
 const colors = ["#e4e6f7", "#f2e5dd", "#dfedeb", "#eee5f2", "#e5ebf4"];
 const senders = computed(() => [...new Set(rows.value.map((m) => m.sender))]);
+function suggestSenders(query: string) {
+  const term = exactSender.value ? "" : query.trim().toLowerCase();
+  const matches = senders.value
+    .filter((name) => name.toLowerCase().includes(term))
+    .map((value) => ({ value }));
+  return term ? matches : [{ value: "" }, ...matches];
+}
 const avatarColors = computed(
   () =>
     new Map(
@@ -171,11 +207,18 @@ function dateLabel(m: ChatRow) {
 }
 function openMessage(m: ChatRow) {
   activeId.value = m.msg_id;
-  detailOpen.value = true;
   draftsOpen.value = false;
 }
+function resetFilters() {
+  sender.value = startDay.value = endDay.value = "";
+  exactSender.value = false;
+  orderDesc.value = false;
+  activeId.value = "";
+  list.value?.scrollTo(0, 0);
+}
 function clearFilters() {
-  keyword.value = sender.value = day.value = "";
+  keyword.value = "";
+  resetFilters();
 }
 async function copyBody(body: string) {
   try {
@@ -185,7 +228,7 @@ async function copyBody(body: string) {
     ElMessage.warning("无法访问剪贴板，请选中原文复制");
   }
 }
-watch([keyword, sender, day, orderDesc, rows], () => {
+watch([keyword, sender, exactSender, startDay, endDay, orderDesc], () => {
   activeId.value = "";
   limit.value = pageSize;
   list.value?.scrollTo(0, 0);
@@ -202,6 +245,23 @@ const chosen = computed(() =>
 );
 const base = () => "?kb_id=" + props.kb + "&source_id=" + source.value;
 const scopeId = () => props.kb + ":" + source.value;
+// The message center is unmounted when navigating to another workspace tab.
+const rangeKey = () => "message-dates:" + scopeId();
+watch(
+  scopeId,
+  () => {
+    const saved = sessionStorage.getItem(rangeKey()) || "";
+    const [start = "", end = ""] = saved.split("|");
+    startDay.value = start;
+    endDay.value = end;
+  },
+  { immediate: true, flush: "sync" },
+);
+watch([startDay, endDay], ([start, end]) => {
+  if (!source.value) return;
+  if (start || end) sessionStorage.setItem(rangeKey(), start + "|" + end);
+  else sessionStorage.removeItem(rangeKey());
+});
 function cancelReview() {
   reviewSerial++;
   reviewAbort?.abort();
@@ -219,19 +279,36 @@ async function run(fn: () => Promise<void>) {
     busy.value = false;
   }
 }
-async function refresh() {
+async function refresh(position?: ReadingPosition) {
   rows.value = [];
+  limit.value = pageSize;
+  list.value?.scrollTo(0, 0);
   selected.value = [];
   focus.value = "";
-  keyword.value = sender.value = day.value = "";
+  keyword.value = sender.value = "";
+  exactSender.value = false;
   loadFailed.value = false;
   activeId.value = "";
-  detailOpen.value = false;
   const id = ++listRequest;
   if (!source.value) return;
   try {
     const data = await api<ChatRow[]>("/chat-messages" + base());
-    if (alive && id === listRequest) rows.value = data;
+    if (!alive || id !== listRequest) return;
+    rows.value = data;
+    if (position?.scope !== scopeId()) return;
+    keyword.value = position.keyword;
+    sender.value = position.sender;
+    exactSender.value = position.exactSender;
+    orderDesc.value = position.descending;
+    // Let filter watchers reset the list before restoring a later batch.
+    await nextTick();
+    if (!alive || id !== listRequest || position.scope !== scopeId()) return;
+    const index = ordered.value.findIndex((m) => m.msg_id === position.id);
+    if (index < 0) return;
+    limit.value = Math.max(position.limit, index + pageSize);
+    activeId.value = position.id;
+    await nextTick();
+    if (alive && id === listRequest) list.value?.scrollTo(0, position.scrollTop);
   } catch (error) {
     if (alive && id === listRequest) {
       loadFailed.value = true;
@@ -248,10 +325,23 @@ async function init() {
   await nextTick();
   if (!alive) return;
   creating.value = !source.value;
-  await refresh();
+  await refresh(props.position);
+  restoreImport();
 }
 onMounted(() => run(init));
 onBeforeUnmount(() => {
+  if (current.value && current.value.source_id === source.value) {
+    emit("remember", {
+      scope: scopeId(),
+      id: current.value.msg_id,
+      scrollTop: list.value?.scrollTop ?? 0,
+      limit: limit.value,
+      keyword: keyword.value,
+      sender: sender.value,
+      exactSender: exactSender.value,
+      descending: orderDesc.value,
+    });
+  }
   alive = false;
   importSerial++;
   importAbort?.abort();
@@ -278,6 +368,37 @@ async function create() {
   await changeSource();
   emit("changed");
 }
+// Restore only the current conversation. Reading status must never submit a retry.
+function restoreImport() {
+  if (!alive || importJob.value || !activeSource.value) return;
+  const ids = new Set(activeSource.value.doc_ids);
+  const doc = props.documents.find(
+    (d) =>
+      ids.has(d.doc_id) &&
+      ["pending", "parsing", "indexing", "failed"].includes(d.status),
+  );
+  if (!doc) return;
+  const controller = new AbortController();
+  importAbort = controller;
+  const job = {
+    docId: doc.doc_id,
+    filename: doc.filename,
+    status: doc.status,
+    error: doc.error_message || "",
+    pollingStopped: false,
+  };
+  importJob.value = job;
+  if (doc.status !== "failed")
+    void followDocument(
+      job,
+      ++importSerial,
+      props.kb,
+      source.value,
+      controller,
+    );
+}
+watch(() => props.documents, restoreImport);
+
 async function followDocument(
   job: ImportJob,
   serial: number,
@@ -288,10 +409,19 @@ async function followDocument(
   try {
     const state = await waitForDocument(
       job.docId,
-      (id, signal) =>
-        api<Model["Document"]>("/documents/" + id, "GET", undefined, {
-          signal,
-        }),
+      async (id, signal) => {
+        const doc = await api<Model["Document"]>(
+          "/documents/" + id,
+          "GET",
+          undefined,
+          {
+            signal,
+          },
+        );
+        if (alive && serial === importSerial && importJob.value?.docId === id)
+          importJob.value.progress = doc.index_progress;
+        return doc;
+      },
       {
         signal: controller.signal,
         isCurrent: () =>
@@ -363,6 +493,11 @@ async function upload(file?: File, content = text.value) {
     pollingStopped: false,
   };
   importJob.value = job;
+  if (activeSource.value && !activeSource.value.doc_ids?.includes(doc.doc_id))
+    activeSource.value.doc_ids = [
+      ...(activeSource.value.doc_ids ?? []),
+      doc.doc_id,
+    ];
   emit("changed");
   text.value = "";
   showImport.value = false;
@@ -440,7 +575,17 @@ async function review() {
     )
       return;
     if (!suggestions.length) {
-      ElMessage.info("未发现明确任务，请选择包含行动要求的消息。");
+      try {
+        await ElMessageBox.confirm(
+          `未自动识别到待办。要将选中的 ${evidence.length} 条消息关联到一条待办，手动填写任务内容吗？`,
+          "手动创建待办",
+          { confirmButtonText: "手动创建", cancelButtonText: "返回选择" },
+        );
+      } catch {
+        return;
+      }
+      if (alive && serial === reviewSerial && scope === scopeId())
+        emit("manual", evidence);
       return;
     }
     emit("review", suggestions, evidence, scope);
@@ -461,6 +606,7 @@ async function changeSource() {
   importJob.value = undefined;
   text.value = "";
   await refresh();
+  restoreImport();
 }
 type SourceAction = "重命名会话" | "清空聊天记录" | "删除会话";
 const operation = ref<SourceAction>("重命名会话");
@@ -503,6 +649,8 @@ async function submitAction() {
   const remove = action === "删除会话";
   await api(url + (remove ? "" : "/messages") + query, "DELETE");
   if (!alive) return;
+  sessionStorage.removeItem(rangeKey());
+  resetFilters();
   managing.value = false;
   if (remove) {
     sources.value = sources.value.filter((s) => s.source_id !== id);
@@ -528,16 +676,18 @@ async function retryImport() {
       { signal: controller.signal },
     );
     job.status = retried.status;
+    emit("changed");
   } else {
     job.status = "pending";
   }
   job.error = "";
   job.pollingStopped = false;
+  job.progress = undefined;
   void followDocument(job, serial, props.kb, source.value, controller);
 }
 </script>
 <template>
-  <div class="message-hub" :class="{ reading: detailOpen }">
+  <div class="message-hub">
     <Teleport to="#message-actions">
       <button
         v-if="sources.length"
@@ -659,6 +809,14 @@ async function retryImport() {
           {{
             draftsOpen && !readerCollapsed ? "返回原文" : "待核对 " + draftCount
           }}
+        </button>
+        <button
+          v-if="chosen.length"
+          class="plain tool manual-task"
+          :disabled="busy || reviewing || chosen.length > 100"
+          @click="emit('manual', chosen)"
+        >
+          手动创建
         </button>
         <button
           class="plain tool extract"
@@ -807,7 +965,9 @@ async function retryImport() {
                 ? "处理失败"
                 : importJob.pollingStopped
                   ? "状态查询中断"
-                  : "处理中（可离开本页，系统会保存批次状态）"
+                  : importJob.progress
+                    ? `处理中 · 已索引 ${importJob.progress.completed} / ${importJob.progress.total} 个知识块`
+                    : "处理中（长记录可能需要几分钟，可离开本页，无需重复导入）"
           }}
         </span>
         <span v-if="importJob.error" class="error-text">{{
@@ -853,30 +1013,68 @@ async function retryImport() {
                 <Glyph name="close" :size="15" />
               </button>
             </div>
-            <el-popover trigger="click" placement="bottom-end" :width="224">
-              <template #reference
-                ><button class="plain tool" :class="{ active: day || sender }">
-                  <Glyph name="filter" :size="16" />筛选{{
-                    Number(!!sender) + Number(!!day) || ""
-                  }}
-                </button></template
-              >
-              <div class="mail-filters">
-                <label
-                  >发送人<select v-model="sender" aria-label="发送人">
-                    <option value="">全部发送人</option>
-                    <option v-for="s in senders" :key="s">{{ s }}</option>
-                  </select></label
-                >
-                <label
-                  >发送日期<input
-                    type="date"
-                    v-model="day"
-                    aria-label="发送日期"
-                /></label>
-                <button class="plain tool" @click="sender = day = ''">
-                  重置筛选
+            <el-popover
+              trigger="click"
+              placement="bottom-end"
+              :width="344"
+              popper-class="mail-filter-popup"
+            >
+              <template #reference>
+                <button class="plain tool" :class="{ active: filterCount }">
+                  <Glyph name="filter" :size="16" />筛选{{ filterCount || "" }}
                 </button>
+              </template>
+              <div class="mail-filters">
+                <div>
+                  <label for="mail-sender">发送人</label>
+                  <el-autocomplete
+                    id="mail-sender"
+                    v-model="sender"
+                    aria-label="发送人"
+                    placeholder="选择或输入发送人"
+                    :fetch-suggestions="suggestSenders"
+                    :teleported="false"
+                    :debounce="0"
+                    clearable
+                    @input="exactSender = false"
+                    @clear="exactSender = false"
+                    @select="exactSender = !!sender"
+                  >
+                    <template #suffix
+                      ><Glyph v-if="!sender" name="down" :size="14"
+                    /></template>
+                    <template #default="{ item }">{{
+                      item.value || "全部发送人"
+                    }}</template>
+                  </el-autocomplete>
+                </div>
+                <div class="mail-dates">
+                  <label
+                    >开始日期<input
+                      type="date"
+                      v-model="startDay"
+                      :max="endDay || undefined"
+                      aria-label="开始日期"
+                  /></label>
+                  <label
+                    >截止日期<input
+                      type="date"
+                      v-model="endDay"
+                      :min="startDay || undefined"
+                      aria-label="截止日期"
+                  /></label>
+                </div>
+                <div class="mail-filter-footer">
+                  <span v-if="invalidDates" role="alert"
+                    >截止日期不能早于开始日期</span
+                  >
+                  <span v-else aria-live="polite"
+                    >匹配 {{ visible.length }} 条消息</span
+                  >
+                  <button class="plain tool" @click="clearFilters">
+                    重置筛选
+                  </button>
+                </div>
               </div>
             </el-popover>
           </div>
@@ -977,9 +1175,6 @@ async function retryImport() {
           :aria-label="readerLabel"
         >
           <div class="reader-title">
-            <button class="plain return-list" @click="detailOpen = false">
-              <Glyph name="back" :size="16" />列表
-            </button>
             <strong>{{ readerLabel }}</strong>
             <template v-if="current && !(draftsOpen && draftCount)">
               <button class="plain" @click="copyBody(current.body)">

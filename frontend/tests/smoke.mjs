@@ -92,28 +92,53 @@ try {
   await click("最早在前");
   assert.match(await messages.first().innerText(), /截止/);
   await click("筛选");
-  await page.getByLabel("发送日期").fill("2026-12-21");
-  await page.getByText("1 条消息").waitFor();
+  const senderFilter = page.getByPlaceholder("选择或输入发送人");
+  await senderFilter.fill("老师");
+  await page
+    .locator(".mail-filters")
+    .getByText("张老师", { exact: true })
+    .click();
+  assert.equal(await senderFilter.inputValue(), "张老师");
+  await page.getByLabel("截止日期").fill("2026-12-21");
+  await page.getByText("匹配 1 条消息", { exact: true }).waitFor();
+  await page.getByLabel("开始日期").fill("2026-12-21");
+  await page.getByText("1 条消息", { exact: true }).waitFor();
   assert.equal(await body.innerText(), "提交报告。");
+  await page.getByLabel("截止日期").fill("2026-12-22");
+  await page.getByText("匹配 2 条消息", { exact: true }).waitFor();
+  await page.getByLabel("开始日期").fill("2026-12-22");
+  await page.getByText("匹配 1 条消息", { exact: true }).waitFor();
+  const navigate = (name) =>
+    page.locator(".nav-link").filter({ hasText: name }).click();
+  await navigate("待办事项");
+  await navigate("消息中心");
+  await page.getByText("1 条消息", { exact: true }).waitFor();
+  assert.equal(await body.innerText(), "报告截止日期已调整。");
+  await page.getByRole("button", { name: "刷新消息" }).click();
+  await page.locator(".tool.active").filter({ hasText: "筛选" }).click();
+  assert.equal(await page.getByLabel("开始日期").inputValue(), "2026-12-22");
+  assert.equal(await page.getByLabel("截止日期").inputValue(), "2026-12-22");
+  await page.getByLabel("开始日期").fill("2026-12-23");
+  await page.getByText("截止日期不能早于开始日期").waitFor();
   await click("重置筛选");
-  await page.getByText("2 条消息").waitFor();
+  assert.equal(await senderFilter.inputValue(), "");
+  await page.getByText("2 条消息", { exact: true }).waitFor();
+  assert.equal(await body.innerText(), "提交报告。");
   await page.locator(".reader-title strong").click();
+  await messages.first().click();
   await click("上下文");
   await page.getByText("原消息与前后文").waitFor();
   await page.keyboard.press("Escape");
   await page.getByText("原消息与前后文").waitFor({ state: "hidden" });
   await page.getByPlaceholder("搜索消息正文").fill("截止");
-  await page.getByText("1 条消息").waitFor();
+  await page.getByText("1 条消息", { exact: true }).waitFor();
   assert.equal(await page.locator(".mail-lines mark").innerText(), "截止");
   await page.setViewportSize({ width: 390, height: 844 });
-  // Narrowing a desktop reader keeps the open detail visible.
-  await body.waitFor();
-  await page.locator(".return-list").click();
-  await messages.first().click();
-  await body.waitFor();
+  // A narrow window keeps the desktop navigation and both reading panes.
+  for (const selector of [".campus-nav", ".mail-list", ".mail-reader"])
+    assert.ok(await page.locator(selector).isVisible());
+  assert.equal(await page.locator(".mobile-menu, .return-list").count(), 0);
   assert.equal(await body.innerText(), "报告截止日期已调整。");
-  await page.locator(".return-list").click();
-  await messages.first().waitFor();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.locator("article input[type=checkbox]").check();
   await toggle.click();
@@ -132,6 +157,11 @@ try {
     .last()
     .fill("2020-12-28T17:00");
   await click("确认创建");
+  const alert = page.locator(".reminder-alert");
+  await alert.getByText(/提醒时间.*2020-12-28 17:00/).waitFor();
+  await page.keyboard.press("Escape");
+  await alert.getByText("暂时关闭").click();
+  await alert.waitFor({ state: "hidden" });
   await page.locator(".task-row .more").first().click();
   await click("标为已读");
   await page.locator(".task-info svg").waitFor({ state: "hidden" });
@@ -147,6 +177,7 @@ try {
     .locator(".search-results button")
     .filter({ hasText: "截止日期" })
     .click();
+  await click("下一步");
   const editor = page.locator(".el-dialog").filter({ hasText: "任务标题" });
   await editor.getByLabel("任务标题").fill("整理答辩清单");
   await editor.getByLabel("截止时间").fill("2099-05-06T15:30");
@@ -207,7 +238,7 @@ try {
   await page.locator(".doc-filter").getByText("重置筛选").click();
   await page.locator(".doc-tools").getByText("筛选").click();
   await page.locator(".doc-filter").waitFor({ state: "hidden" });
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1024, height: 768 });
   await doc.locator(".doc-name").click();
   await page.locator(".doc-detail h3").filter({ hasText: "demo.md" }).waitFor();
   await page.getByLabel("关闭资料详情").click();
@@ -328,6 +359,31 @@ try {
     .locator(".campus-nav")
     .getByText("测试课程", { exact: true })
     .waitFor();
+  await click("新建会话");
+  await page.getByPlaceholder("会话名称，如软件工程课程群").fill("阅读位置测试");
+  await click("创建会话");
+  await page.locator("textarea").fill(
+    Array.from({ length: 130 }, (_, i) =>
+      `2017-01-02 10:00 | 唐宁 | 项目记录第${i + 1}条`,
+    ).join("\n"),
+  );
+  await click("导入文本");
+  await page.getByText("130 条消息", { exact: true }).waitFor();
+  await click("筛选");
+  await page.getByLabel("开始日期").fill("2017-01-01");
+  await page.getByLabel("截止日期").fill("2017-12-31");
+  await page.locator(".reader-title strong").click();
+  const scroll = page.locator(".mail-scroll");
+  await scroll.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await messages.nth(103).click();
+  const selectedText = await body.innerText();
+  const offset = await scroll.evaluate((el) => el.scrollTop);
+  assert.ok(offset > 0);
+  await navigate("智能问答");
+  await navigate("消息中心");
+  await messages.nth(103).locator("..").and(page.locator(".current")).waitFor();
+  assert.equal(await body.innerText(), selectedText);
+  assert.equal(await scroll.evaluate((el) => el.scrollTop), offset);
   assert.deepEqual(errors, []);
   console.log("Browser smoke OK");
 } finally {

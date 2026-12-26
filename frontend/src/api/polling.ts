@@ -52,7 +52,7 @@ export async function waitForDocument<T extends { status: string }>(
   const {
     signal,
     intervalMs = 800,
-    timeoutMs = 120_000,
+    timeoutMs = 30 * 60_000,
     isCurrent = () => true,
     now = () => Date.now(),
   } = options;
@@ -64,12 +64,14 @@ export async function waitForDocument<T extends { status: string }>(
     latest = await fetchOne(documentId, signal);
     if (stopped()) throw abortError();
     if (TERMINAL_DOCUMENT_STATUSES.has(latest.status)) return latest;
-    if (
-      !["pending", "parsing", "indexing", "deleting"].includes(latest.status)
-    )
+    if (!["pending", "parsing", "indexing", "deleting"].includes(latest.status))
       return latest;
     if (now() - started >= timeoutMs)
       throw Error("处理时间较长，请稍后刷新状态；本次轮询已停止。");
-    await sleep(intervalMs, signal);
+    // Poll less often while long imports wait for cloud rate limits.
+    await sleep(
+      now() - started > 30_000 ? Math.max(intervalMs, 3000) : intervalMs,
+      signal,
+    );
   }
 }

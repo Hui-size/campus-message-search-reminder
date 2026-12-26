@@ -229,6 +229,42 @@ def _topic(body):
     return ""
 
 
+_REVIEW_VERB = re.compile(r"核对|核实|检查|整理|修改|确认|汇总|保留|归档|补充|校对")
+_REQUEST = re.compile(r"请|麻烦|务必|需要|记得|别忘了|必须|负责")
+_NON_REQUEST = re.compile(
+    r"(?:已经|已|无需|无须|不用|不必|不要|勿|不需要|禁止|别|不再|不需|不允许|不想|是否|有没有)"
+    r"(?:再|重新|完成|进行|继续|大家|你们|你|请|先|做过|经|还|做|要|去|\s)*$"
+)
+
+
+def _review_request(body):
+    """Return a requested action and flag status replies that must not become tasks."""
+    blocked = False
+    for clause in re.split(r"[，,。；;！!\n]", body):
+        clause = clause.strip()
+        for verb in _REVIEW_VERB.finditer(clause):
+            before, after = clause[:verb.start()].strip(), clause[verb.end():].strip()
+            if (_NON_REQUEST.search(before)
+                    or re.match(r"^(?:完毕|好了|过了|完成|过$|了|好啦|完了)", after)
+                    or re.search(r"(?:已经|已|无需|不用|不必|不需要|不要).{0,12}$", before)
+                    and not re.search(r"请(?!勿).{0,8}$", before)):
+                blocked = True
+                continue
+            if not _REQUEST.search(before) and (before or not after or after.startswith(("：", ":"))):
+                continue
+            # In “第 0423 号的备注请保留” the object precedes the request.
+            if not after:
+                obj = re.sub(r"(?:请|麻烦|务必|需要|记得|必须)+$", "", before).strip()
+                if not obj or obj in ("大家", "各位", "你", "你们"):
+                    continue
+            else:
+                obj = re.sub(r"^(?:一下|一遍)", "", after)
+                if not obj or obj in ("时", "后", "中") or obj.startswith(("时需要", "后再", "工作已")):
+                    continue
+            return (verb.group() + obj)[:80], False
+    return "", blocked
+
+
 def _title(body):
     if "领取" in body and "教材" in body:
         return "领取教材"
@@ -420,7 +456,15 @@ def suggest(rows, *, hints=None, cancelled=None):
             is_update = True
         is_cancel = bool(_CANCEL_RE.search(body))
         rule_action = _ACTION_RE.search(body)
-        action = bool(rule_action or hint or is_update)
+        requested, blocked = _review_request(body)
+        if blocked and not (is_update or is_cancel):
+            continue
+        if requested and not (is_update or is_cancel):
+            # An instruction to check a report is distinct from submitting it.
+            topic = requested
+        else:
+            requested = ""
+        action = bool(requested or rule_action or hint or is_update)
         if not action and not location and not is_cancel:
             continue
         is_note = bool(_NOTE_RE.search(body))
@@ -530,7 +574,9 @@ def suggest(rows, *, hints=None, cancelled=None):
             continue
 
         if task is None or task.cancelled:
-            title = hint.action if hint and (not topic or not rule_action) else _title(body)
+            title = requested or (
+                hint.action if hint and (not topic or not rule_action) else _title(body)
+            )
             task = _Task(title, assignee, topic, due, msg_id, sender)
             task.invalid_time = invalid
             task.has_vague_time = due is None and bool(_VAGUE_RE.search(body))

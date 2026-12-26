@@ -156,7 +156,13 @@ def create_router(
 
     @router.get("/documents/{doc_id}")
     async def document(doc_id: UUID, w=protected):
-        return ok(w.get_document(str(doc_id)))
+        doc = w.get_document(str(doc_id))
+        if doc["status"] == "indexing" and settings.rag_mode == "real":
+            scope = (doc["user_id"], doc["kb_id"], doc["doc_id"])
+            counts = getattr(rag_factory, "progress", {}).get(scope)
+            if counts is not None:
+                doc["index_progress"] = {"completed": counts[0], "total": counts[1]}
+        return ok(doc)
 
     @router.post("/documents/{doc_id}/retry", dependencies=[Depends(cloud_consent)], status_code=202)
     async def retry(doc_id: UUID, background: BackgroundTasks, w=protected):

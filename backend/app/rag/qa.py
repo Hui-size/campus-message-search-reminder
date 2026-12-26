@@ -1,5 +1,6 @@
 import asyncio
 import re
+from datetime import datetime
 from typing import AsyncIterator
 
 from app.contracts import (
@@ -12,9 +13,9 @@ from app.contracts import (
     Scope,
 )
 
-from app.core.timefmt import format_beijing
+from app.core.timefmt import BEIJING, format_beijing
 
-from .chat import ChatPool, relevant, warnings_for
+from .chat import ChatPool, bounds, relevant, warnings_for
 from .indexing import MockIndex
 from .retrieval.mock import rank
 
@@ -41,13 +42,26 @@ def local_evidence(hits: list[Hit], filters: ChatFilters | None = None) -> Evide
 
 
 _OVERVIEW = re.compile(
-    r"(?:请问)?(?P<sender>[^，。？！,!?\s]{1,24}?)(?:最近)?(?:都)?(?:发|说|发布)了"
+    r"(?:请问[，,]?\s*)?(?:在?(?P<before>[12]\d{3})年[，,]?\s*)?"
+    r"(?P<sender>[^，。？！,!?\s]{1,24}?)\s*(?:在?(?P<after>[12]\d{3})年\s*)?"
+    r"(?:最近)?(?:都)?(?:发|说|发布)了"
     r"(?:哪些|什么)(?:内容|消息|通知)?[？?。]?"
 )
 
 
-def sender_overview(reader, scope, filters, sender, limit=10):
+def sender_overview(reader, scope, filters, sender, limit=10, *, year=None):
     """按已授权原消息列出发言，不因正文和概览问题的语义相似度低而漏掉通知。"""
+    prefix = ""
+    if year:
+        start, end = bounds(filters)
+        lower = datetime(int(year), 1, 1, tzinfo=BEIJING)
+        upper = datetime(int(year) + 1, 1, 1, tzinfo=BEIJING)
+        lower = max(lower, start) if start else lower
+        upper = min(upper, end) if end else upper
+        if lower >= upper:
+            return f"{year}年与当前筛选时间没有交集，请调整问答时间范围。", []
+        filters = dict(filters, start_at=lower.isoformat(), end_at=upper.isoformat())
+        prefix = f"{year}年，"
     pool = ChatPool(reader, scope, filters)
     names = {cite["sender"] for _, cite in pool.pairs}
     if sender == "老师":
@@ -62,12 +76,12 @@ def sender_overview(reader, scope, filters, sender, limit=10):
             # 长消息可有多个分块，保留首段并通过引用查看全文。
             messages.setdefault(cite["msg_id"], cite)
     if not messages:
-        return "当前会话和筛选范围内没有找到该发送人的消息，请核对发送人名称。", []
+        return prefix + "当前会话和筛选范围内没有找到该发送人的消息，请核对发送人名称或时间范围。", []
     sources = [
         dict(cite, ref=i)
         for i, cite in enumerate(list(messages.values())[-limit:], 1)
     ]
-    lines = [f"当前范围内{sender}共发了 {len(messages)} 条消息，以下为最近 {len(sources)} 条摘录（北京时间）。"]
+    lines = [f"{prefix}当前范围内{sender}共发了 {len(messages)} 条消息，以下为最近 {len(sources)} 条摘录（北京时间）。"]
     for item in sources:
         lines.append(f"[{item['ref']}] {format_beijing(item['sent_at'])}  {item['excerpt']}")
     return "\n".join(lines), sources
@@ -77,7 +91,8 @@ async def prepare_answer(workspace, reader, scope, question, recent, filters, mo
     match = _OVERVIEW.fullmatch(question.strip()) if filters else None
     if match and not re.search(r"群里|群聊|群$|今天|昨天|本周|上周|最近|大家", match["sender"]):
         text, sources = await asyncio.to_thread(
-            sender_overview, reader, scope, filters, match["sender"]
+            sender_overview, reader, scope, filters, match["sender"],
+            year=match["before"] or match["after"],
         )
 
         async def overview_stream():

@@ -32,13 +32,20 @@ import {
   type TaskForm,
   type TaskFields,
 } from "../domain/tasks";
-import MessageCenter from "./MessageCenter.vue";
+import Glyph from "../components/Glyph.vue";
+import MessageCenter, { type ReadingPosition } from "./MessageCenter.vue";
 
 const TaskList = defineAsyncComponent(
   () => import("../components/TaskList.vue"),
 );
 const readerCollapsed = ref(false);
-const props = defineProps<{ kb: string; tab: string; groups: Source[] }>();
+const position = ref<ReadingPosition>();
+const props = defineProps<{
+  kb: string;
+  tab: string;
+  groups: Source[];
+  documents: Model["Document"][];
+}>();
 const emit = defineEmits<{
   resolved: [key: string];
   changed: [];
@@ -149,9 +156,33 @@ const picker = ref(false),
   records = ref<ChatRow[]>([]),
   fetching = ref(false),
   recordFailed = ref(false);
+const picked = ref(new Set<string>());
+const pickerLimit = ref(80);
+const onlyPicked = ref(false);
+const resultList = ref<HTMLElement>();
+function togglePick(id: string) {
+  if (picked.value.has(id)) picked.value.delete(id);
+  else if (picked.value.size < 100) picked.value.add(id);
+  if (!picked.value.size) onlyPicked.value = false;
+}
+function clearPicked() {
+  picked.value.clear();
+  onlyPicked.value = false;
+}
+watch([keyword, onlyPicked, sourceId], () => {
+  pickerLimit.value = 80;
+  resultList.value?.scrollTo(0, 0);
+});
+function loadMoreRecords() {
+  const list = resultList.value;
+  if (list && list.scrollTop + list.clientHeight >= list.scrollHeight - 100)
+    pickerLimit.value += 80;
+}
 const matches = computed(() =>
-  records.value.filter((r) =>
-    (r.sender + r.body).includes(keyword.value.trim()),
+  records.value.filter(
+    (r) =>
+      (!onlyPicked.value || picked.value.has(r.msg_id)) &&
+      (r.sender + r.body).includes(keyword.value.trim()),
   ),
 );
 const detailId = ref("");
@@ -163,6 +194,9 @@ function showTask(t: Reminder) {
 }
 let request = 0;
 async function fetchRecords() {
+  clearPicked();
+  keyword.value = "";
+  pickerLimit.value = 80;
   const id = ++request;
   records.value = [];
   recordFailed.value = false;
@@ -191,7 +225,13 @@ function newTask() {
   picker.value = true;
   void fetchRecords();
 }
-function choose(row: ChatRow) {
+function choose(rows: ChatRow[]) {
+  if (
+    !rows.length ||
+    rows.length > 100 ||
+    rows.some((r) => r.kb_id !== props.kb || r.source_id !== rows[0].source_id)
+  )
+    return;
   picker.value = false;
   manual.value = createTaskDraft(
     {
@@ -200,11 +240,11 @@ function choose(row: ChatRow) {
       location: "",
       due_at: null,
       remind_at: null,
-      evidence_ids: [row.msg_id],
-      reason: "已关联原消息，请填写任务信息",
+      evidence_ids: rows.map((row) => row.msg_id),
+      reason: `已关联 ${rows.length} 条原消息，请填写任务信息`,
       needs_review: true,
     },
-    [row],
+    rows,
   );
   openDraft(manual.value);
 }
@@ -217,9 +257,30 @@ let alive = true,
   serial = 0,
   loadAbort: AbortController | undefined,
   timer = 0;
-const notified = new Set<string>();
+const dismissed = ref(new Set<string>());
+const reminderKey = (t: Reminder) => t.reminder_id + ":" + t.version;
+const alerts = computed(() =>
+  due.value.filter((t) => !dismissed.value.has(reminderKey(t))),
+);
+function dismissAlerts() {
+  for (const task of alerts.value) dismissed.value.add(reminderKey(task));
+}
+
+// Wake up for the next reminder, keeping a minute as the fallback sync interval.
+// Only the server decides whether a reminder is due.
+function scheduleSync() {
+  let delay = 60_000;
+  const clock = Date.now();
+  for (const task of items.value) {
+    if (task.status !== "pending" || task.read_at || task.is_due) continue;
+    const remaining = Date.parse(task.remind_at) - clock;
+    if (remaining > 0) delay = Math.min(delay, remaining + 250);
+  }
+  timer = window.setTimeout(load, delay);
+}
 
 async function load() {
+  window.clearTimeout(timer);
   const id = ++serial;
   const kb = props.kb;
   loadAbort?.abort();
@@ -239,13 +300,6 @@ async function load() {
     emit("reminders", result);
     emit("sync", "已同步");
     now.value = Date.now();
-    for (const task of result) {
-      if (task.status !== "pending" || !task.is_due || task.read_at) continue;
-      const key = task.reminder_id + ":" + task.version;
-      if (notified.has(key)) continue;
-      notified.add(key);
-      ElMessage.warning((task.overdue ? "已逾期 · " : "提醒 · ") + task.title);
-    }
   } catch (error) {
     if (alive && id === serial && !isAbortError(error)) {
       loading.value = false;
@@ -253,6 +307,8 @@ async function load() {
       emit("sync", "同步失败");
       notify(error);
     }
+  } finally {
+    if (alive && id === serial) scheduleSync();
   }
 }
 
@@ -261,7 +317,6 @@ function refreshOnReturn() {
 }
 onMounted(() => {
   void load();
-  timer = window.setInterval(load, 60_000);
   window.addEventListener("focus", load);
   document.addEventListener("visibilitychange", refreshOnReturn);
 });
@@ -269,7 +324,7 @@ onBeforeUnmount(() => {
   alive = false;
   serial++;
   loadAbort?.abort();
-  clearInterval(timer);
+  window.clearTimeout(timer);
   window.removeEventListener("focus", load);
   document.removeEventListener("visibilitychange", refreshOnReturn);
 });
@@ -564,12 +619,61 @@ async function save() {
 
 <template>
   <div class="inbox">
+    <el-dialog
+      :model-value="alerts.length > 0"
+      title="待办提醒"
+      class="reminder-alert"
+      width="min(460px, 92vw)"
+      append-to-body
+      align-center
+      :show-close="false"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+    >
+      <template #header>
+        <div class="alert-heading">
+          <Glyph name="bell" :size="21" />待办提醒
+          <small v-if="alerts.length > 1">共 {{ alerts.length }} 条</small>
+        </div>
+      </template>
+      <div class="alert-list" aria-live="polite">
+        <article v-for="task in alerts" :key="reminderKey(task)">
+          <strong>{{ task.title }}</strong>
+          <p v-if="task.assignee">负责人　{{ task.assignee }}</p>
+          <p>提醒时间　{{ displayTime(task.remind_at) }}</p>
+          <p :class="{ late: task.overdue }">
+            截止时间　{{ displayTime(task.due_at) }}
+            <b v-if="task.overdue">已逾期</b>
+          </p>
+          <el-button
+            v-if="alerts.length > 1"
+            text
+            :disabled="busy"
+            @click="run(() => change(task, { read: true }))"
+          >标为已读</el-button>
+        </article>
+      </div>
+      <template #footer>
+        <div class="alert-actions">
+          <small>北京时间</small>
+          <el-button @click="dismissAlerts">暂时关闭</el-button>
+          <el-button
+            v-if="alerts.length === 1"
+            type="primary"
+            :disabled="busy"
+            @click="run(() => change(alerts[0], { read: true }))"
+          >标为已读</el-button>
+        </div>
+      </template>
+    </el-dialog>
     <div v-if="due.length && tab !== '待办'" class="panel">
       有 {{ due.length }} 条未读提醒
       <el-button text @click="emit('tasks')">查看待办</el-button>
     </div>
     <MessageCenter
       v-if="tab === '消息中心'"
+      :position="position"
+      @remember="position = $event"
       v-model:source="activeSource"
       v-model:reader-collapsed="readerCollapsed"
       @count="(v) => emit('count', v)"
@@ -577,6 +681,8 @@ async function save() {
       @changed="emit('changed')"
       @purged="sourcePurged"
       @review="review"
+      @manual="choose"
+      :documents="documents"
       :draft-count="queue.length"
     >
       <section
@@ -688,7 +794,11 @@ async function save() {
         "
       />
     </template>
-    <el-dialog v-model="picker" title="新建待办 · 选择原消息" width="540px">
+    <el-dialog
+      v-model="picker"
+      title="新建待办 · 选择原消息"
+      width="min(640px,94vw)"
+    >
       <select
         v-if="groups.length"
         v-model="sourceId"
@@ -721,18 +831,64 @@ async function save() {
           前往消息中心
         </button>
       </div>
-      <div v-else class="search-results">
+      <div
+        v-else
+        ref="resultList"
+        class="search-results message-picker"
+        @scroll="loadMoreRecords"
+      >
         <p v-if="!matches.length">没有匹配的消息</p>
         <button
           class="plain"
-          v-for="r in matches"
+          v-for="r in matches.slice(0, pickerLimit)"
           :key="r.msg_id"
-          @click="choose(r)"
+          :aria-pressed="picked.has(r.msg_id)"
+          :disabled="picked.size >= 100 && !picked.has(r.msg_id)"
+          :title="r.body"
+          @click="togglePick(r.msg_id)"
         >
+          <i aria-hidden="true"
+            ><Glyph v-if="picked.has(r.msg_id)" name="check" :size="13"
+          /></i>
           <span class="cut">{{ r.sender }} · {{ r.body }}</span
           ><span>{{ displayTime(r.sent_at) }}</span>
         </button>
+        <button
+          v-if="matches.length > pickerLimit"
+          class="plain"
+          @click="pickerLimit += 80"
+        >
+          加载更多
+        </button>
       </div>
+      <template #footer>
+        <div class="picker-actions">
+          <span>已选 {{ picked.size }} / 100 条</span>
+          <button
+            v-if="picked.size"
+            class="plain"
+            @click="
+              onlyPicked = !onlyPicked;
+              keyword = '';
+            "
+          >
+            {{ onlyPicked ? "显示全部" : "仅看已选" }}
+          </button>
+          <button v-if="picked.size" class="plain" @click="clearPicked">
+            清空选择
+          </button>
+          <el-button @click="picker = false">取消</el-button>
+          <el-button
+            type="primary"
+            :disabled="!picked.size || fetching"
+            @click="choose(records.filter((r) => picked.has(r.msg_id)))"
+            >下一步</el-button
+          >
+        </div>
+        <div class="picker-note">
+          所选消息将关联到同一条待办，确认创建后才会保存。
+        </div>
+      </template>
     </el-dialog>
     <el-dialog
       :model-value="!!detail"
@@ -956,6 +1112,104 @@ async function save() {
 </template>
 
 <style>
+.reminder-alert.el-dialog {
+  padding: 22px 24px;
+  border-radius: 12px;
+}
+.reminder-alert .alert-heading,
+.reminder-alert .alert-actions {
+  display: flex;
+  align-items: center;
+}
+.reminder-alert .alert-heading {
+  gap: 9px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--dark);
+}
+.reminder-alert .alert-heading svg {
+  color: #b87008;
+}
+.reminder-alert small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  margin-right: auto;
+}
+.reminder-alert .alert-list {
+  max-height: 55vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.reminder-alert article {
+  border-top: 1px solid var(--line);
+  padding: 14px 0 4px;
+}
+.reminder-alert strong {
+  display: block;
+  font-size: 19px;
+  color: var(--dark);
+  margin-bottom: 10px;
+}
+.reminder-alert p {
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.reminder-alert .late {
+  color: #c53434;
+}
+.message-picker button[aria-pressed] {
+  gap: 10px;
+  text-align: left;
+}
+.message-picker button[aria-pressed="true"] {
+  background: var(--soft);
+}
+.message-picker button i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1px solid #b9bac5;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+}
+.message-picker button[aria-pressed="true"] i {
+  background: var(--dark);
+  border-color: var(--dark);
+  color: white;
+}
+.message-picker button .cut {
+  flex: 1;
+}
+.message-picker button span:last-child {
+  white-space: nowrap;
+}
+.message-picker button:disabled {
+  opacity: 0.5;
+}
+.picker-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.picker-actions span:first-child {
+  margin-right: auto;
+}
+.picker-actions .el-button + .el-button {
+  margin-left: 0;
+}
+.picker-note {
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 7px;
+}
+
 .inbox .row {
   flex-wrap: wrap;
   margin: 12px 0;
@@ -1131,13 +1385,5 @@ async function save() {
 }
 .workspace .el-radio-group {
   row-gap: 8px;
-}
-@media (max-width: 720px) {
-  .change-preview dl {
-    grid-template-columns: 1fr;
-  }
-  .change-preview dd {
-    margin-bottom: 8px;
-  }
 }
 </style>

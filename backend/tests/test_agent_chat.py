@@ -349,3 +349,33 @@ def test_cancelled_task_is_not_suggested():
         )
     ]
     assert suggest(rows) == []
+
+def test_numbered_requests_without_deadline():
+    bodies = [
+        "请核对课程项目第 0421 号记录的日期和负责人。",
+        "第 0422 号记录我已核对，原始照片已归档。",
+        "第 0423 号的备注请保留，后续汇总时需要引用。",
+    ]
+    results = suggest([dict(COURSE_GROUP_ROWS[0], body=body, msg_id=str(i), seq=i)
+                       for i, body in enumerate(bodies)])
+    assert [item["title"] for item in results] == [
+        "核对课程项目第 0421 号记录的日期和负责人", "保留第 0423 号的备注"]
+    assert [item["evidence_ids"] for item in results] == [["0"], ["2"]]
+    assert all(not item["due_at"] and item["needs_review"] for item in results)
+
+
+@pytest.mark.parametrize("body", [
+    "已经核对完毕。", "无需核对资料。", "请不要再修改报告。", "第 0422 号记录我已核对。",
+    "原始照片已归档。", "不用保留原件。", "请勿确认。", "这份资料检查过了吗？",
+])
+def test_review_status_is_not_an_instruction(body):
+    from types import SimpleNamespace
+    hint = SimpleNamespace(action="核对", assignee="", location="")
+    assert not suggest([dict(COURSE_GROUP_ROWS[0], body=body)], hints={1: hint})
+
+
+@pytest.mark.parametrize("action", ["核对名单", "保留收据", "检查实验报告", "整理资料",
+                                    "修改作业", "确认时间", "汇总名单"])
+def test_request_title_keeps_verb(action):
+    result = suggest([dict(COURSE_GROUP_ROWS[0], body="请" + action + "。")])
+    assert result[0]["title"] == action

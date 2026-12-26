@@ -520,19 +520,14 @@ try {
     fullPage: true,
   });
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await capture(page, {
-    path: evidenceDir + "chat-report-narrow.png",
-    fullPage: true,
-  });
+  await page.setViewportSize({ width: 1024, height: 768 });
   const overflow = await page.evaluate(() => ({
     width: document.documentElement.clientWidth,
     scroll: document.documentElement.scrollWidth,
   }));
   assert.ok(
     overflow.scroll <= overflow.width + 1,
-    `窄屏出现横向溢出：${overflow.scroll} > ${overflow.width}`,
+    `桌面布局出现横向溢出：${overflow.scroll} > ${overflow.width}`,
   );
   assert.deepEqual(errors, []);
   console.log(
