@@ -177,6 +177,8 @@ def test_contract():
     assert not call("GET", "reminders?kb_id=" + k)
     call("DELETE", source_url + "/messages" + kb_query)
     call("DELETE", source_url + kb_query)
+    call("DELETE", "chat/conversations/" + chat["conversation_id"])
+    call("GET", history, 404)
     call("DELETE", "kbs/" + k)
     assert not call("GET", "kbs")
     assert seen == {

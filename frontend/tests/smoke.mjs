@@ -251,15 +251,16 @@ try {
   await doc.waitFor();
   await page.locator(".nav-link").filter({ hasText: "智能问答" }).click();
   const scope = page.getByLabel("检索来源");
-  await scope.selectOption({ index: 1 });
-  await page.getByRole("button", { name: "筛选条件" }).click();
-  await page.getByPlaceholder("全部发送人").fill("张老师");
-  await page
-    .locator(".scope input[type=datetime-local]")
-    .last()
-    .fill("2026-12-22T00:00");
-  await page.getByRole("button", { name: "收起筛选" }).click();
-  await page.getByPlaceholder("输入问题").fill("报告");
+  async function onlySource(index) {
+    await scope.click();
+    const choices = page.locator(".qa-choices:visible");
+    await choices.getByText("仅选").nth(index).click();
+    await choices.getByText("确定").click();
+    await choices.waitFor({ state: "hidden" });
+  }
+  await onlySource(1);
+  assert.equal(await page.locator(".qa-filter, .qa-scope").count(), 0);
+  await page.getByPlaceholder("输入问题").fill("2026年12月21日的报告");
   await click("提问");
   await page
     .getByText(/查看原消息/)
@@ -271,7 +272,8 @@ try {
   await page.locator(".focus").getByText("提交报告。").waitFor();
   await page.keyboard.press("Escape");
   await page.getByText("引用原文与上下文").waitFor({ state: "hidden" });
-  await scope.selectOption({ index: 0 });
+  await page.getByRole("button", { name: "新建对话" }).click();
+  await onlySource(0);
   await page.getByPlaceholder("输入问题").fill("文档");
   await click("提问");
   await page.getByText(/本地 · demo.md/).click();
@@ -282,19 +284,7 @@ try {
   assert.equal(await page.locator(".qa-entry").count(), 1);
   await page.locator(".qa-entry").click();
   await page.locator(".citation").waitFor();
-  await page.getByRole("button", { name: "筛选条件" }).click();
-  assert.equal(
-    await page.getByPlaceholder("全部发送人").inputValue(),
-    "张老师",
-  );
-  assert.equal(
-    await page
-      .locator(".qa-scope input[type=datetime-local]")
-      .last()
-      .inputValue(),
-    "2026-12-22T00:00",
-  );
-  await page.getByRole("button", { name: "收起筛选" }).click();
+  assert.equal(await page.locator(".qa-filter, .qa-scope").count(), 0);
   await page.locator(".qa-body .ref-num").first().click();
   await page.locator(".qa-context .focus").getByText("提交报告。").waitFor();
   await page.keyboard.press("Escape");
@@ -312,8 +302,58 @@ try {
   await page.reload();
   await page.locator(".nav-link").filter({ hasText: "智能问答" }).click();
   await page.locator(".qa-entry").filter({ hasText: "报告" }).click();
-  await page.getByText(/历史记录未保存原检索条件/).waitFor();
-  assert.equal(await page.getByLabel("检索来源").inputValue(), "");
+  await page.getByText(/请核对上方检索范围/).waitFor();
+  assert.match(await scope.innerText(), /普通附件/);
+  const entry = page.locator(".qa-entry").filter({ hasText: "报告" });
+  const answers = page.locator(".qa-message.assistant");
+  await answers.nth(1).waitFor();
+  await question.fill("报告提交");
+  await onlySource(1);
+  assert.equal(await page.locator(".qa-filter, .qa-scope").count(), 0);
+  assert.equal(await question.inputValue(), "报告提交");
+  assert.equal(await entry.getAttribute("aria-current"), "true");
+  assert.equal(await answers.count(), 2);
+  await page.locator(".qa-entry").filter({ hasText: "文档" }).click();
+  await page.getByText(/本地 · demo.md/).first().waitFor();
+  await entry.click();
+  await answers.nth(1).waitFor();
+  assert.match(await scope.innerText(), /课程群/);
+  await scope.click();
+  await page.locator(".qa-choices:visible").getByText("全选").click();
+  await page.locator(".qa-choices:visible").getByText("确定").click();
+  const sent = page.waitForRequest((r) => r.url().endsWith("/api/chat/stream"));
+  await question.fill("文档报告");
+  await question.press("Enter");
+  const payload = (await sent).postDataJSON();
+  assert.ok(payload.filters.include_attachments);
+  await answers.nth(2).locator(".citation").first().waitFor();
+  assert.equal(await page.locator(".qa-entry").count(), 2);
+  assert.equal(await entry.getAttribute("aria-current"), "true");
+  assert.equal(await answers.count(), 3);
+  async function deleteHistory(confirm) {
+    await entry.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "删除会话" }).click();
+    await page.locator(".el-message-box:visible").getByText(confirm, { exact: true }).click();
+  }
+  await deleteHistory("取消");
+  await entry.waitFor();
+  await deleteHistory("删除");
+  await entry.waitFor({ state: "detached" });
+  await page.locator(".qa-empty").waitFor();
+  assert.equal(await page.locator(".qa-entry").count(), 1);
+  await scope.click();
+  const choices = page.locator(".qa-choices:visible");
+  await choices.getByText("全选").click();
+  await choices.getByText("确定").click();
+  await scope.getByText("已选 2 个来源").waitFor();
+  await question.fill("报告");
+  await question.press("Enter");
+  await page.getByText(/本地 · demo.md/).first().waitFor();
+  await page.getByText(/查看原消息/).first().waitFor();
+  await page.reload();
+  await navigate("智能问答");
+  await page.locator(".qa-entry").nth(1).waitFor();
+  assert.equal(await page.locator(".qa-entry").count(), 2);
   await page.locator(".nav-link").filter({ hasText: "报告生成" }).click();
   await click("新建报告");
   await page.getByPlaceholder("输入报告主题").fill("课程总结");
@@ -384,6 +424,27 @@ try {
   await messages.nth(103).locator("..").and(page.locator(".current")).waitFor();
   assert.equal(await body.innerText(), selectedText);
   assert.equal(await scroll.evaluate((el) => el.scrollTop), offset);
+  await navigate("智能问答");
+  await scope.click();
+  const scopeBoxes = choices.locator('input[type="checkbox"]');
+  await scopeBoxes.first().uncheck();
+  assert.ok(await choices.getByText("确定").isDisabled());
+  await scopeBoxes.nth(1).check();
+  await scopeBoxes.nth(2).check();
+  await choices.getByText("确定").click();
+  await question.fill("我想知道2017年的发送的信息");
+  await question.press("Enter");
+  await page.getByText(/共有 130 条消息/).waitFor();
+  await page.locator(".citation").nth(9).waitFor();
+  assert.equal(await page.locator(".citation").count(), 10);
+  await question.fill("2017年唐宁说了什么内容");
+  await question.press("Enter");
+  await page.getByText(/唐宁共发了 130 条/).waitFor();
+  await page.locator(".citation").nth(19).waitFor();
+  assert.equal(await page.locator(".citation").count(), 20);
+  await deleteHistory("删除");
+  await entry.waitFor({ state: "detached" });
+  await page.getByText(/唐宁共发了 130 条/).waitFor();
   assert.deepEqual(errors, []);
   console.log("Browser smoke OK");
 } finally {

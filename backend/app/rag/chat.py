@@ -15,6 +15,20 @@ TOPIC = re.compile(r"报告|作业|答辩|报名|论文|考试|会议|材料|申
 UNCERTAIN = re.compile(r"待定|另行通知|可能|也许|下周再|暂缓|取消|不确定")
 
 
+def question_scopes(filters):
+    """Split a question into independently authorized chat scopes."""
+    if filters is None:
+        return []
+    base = dict(filters)
+    extra = base.pop("additional_source_ids", [])
+    base.pop("include_attachments", None)
+    bounds(base)
+    ids = [base["source_id"], *extra]
+    if len(ids) != len(set(ids)):
+        raise ContractError("VALIDATION_ERROR", "检索来源不能重复")
+    return [dict(base, source_id=sid) for sid in ids]
+
+
 def bounds(filters):
     try:
         if not filters.get("source_id") or set(filters) - {

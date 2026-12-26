@@ -1,7 +1,9 @@
 import asyncio
 import re
+from collections import Counter
+from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import datetime
-from typing import AsyncIterator
 
 from app.contracts import (
     ChatFilters,
@@ -12,10 +14,10 @@ from app.contracts import (
     Hit,
     Scope,
 )
+from app.core.timefmt import format_beijing
 
-from app.core.timefmt import BEIJING, format_beijing
-
-from .chat import ChatPool, bounds, relevant, warnings_for
+from .chat import ChatPool, question_scopes, relevant, warnings_for
+from .chat_query import Lookup, clarify, interpret, narrow
 from .indexing import MockIndex
 from .retrieval.mock import rank
 
@@ -41,68 +43,241 @@ def local_evidence(hits: list[Hit], filters: ChatFilters | None = None) -> Evide
     return {"sources": sources, "warnings": warnings_for(sources, filters)}
 
 
-_OVERVIEW = re.compile(
-    r"(?:请问[，,]?\s*)?(?:在?(?P<before>[12]\d{3})年[，,]?\s*)?"
-    r"(?P<sender>[^，。？！,!?\s]{1,24}?)\s*(?:在?(?P<after>[12]\d{3})年\s*)?"
-    r"(?:最近)?(?:都)?(?:发|说|发布)了"
-    r"(?:哪些|什么)(?:内容|消息|通知)?[？?。]?"
-)
+def sender_overview(reader, scope, filters, sender, limit=10, *, period=""):
+    lookup = Lookup(senders=(sender,) if sender else (), limit=limit, kind="overview")
+    return message_lookup(reader, scope, filters, lookup, period)
 
 
-def sender_overview(reader, scope, filters, sender, limit=10, *, year=None):
-    """按已授权原消息列出发言，不因正文和概览问题的语义相似度低而漏掉通知。"""
-    prefix = ""
-    if year:
-        start, end = bounds(filters)
-        lower = datetime(int(year), 1, 1, tzinfo=BEIJING)
-        upper = datetime(int(year) + 1, 1, 1, tzinfo=BEIJING)
-        lower = max(lower, start) if start else lower
-        upper = min(upper, end) if end else upper
-        if lower >= upper:
-            return f"{year}年与当前筛选时间没有交集，请调整问答时间范围。", []
-        filters = dict(filters, start_at=lower.isoformat(), end_at=upper.isoformat())
-        prefix = f"{year}年，"
-    pool = ChatPool(reader, scope, filters)
-    names = {cite["sender"] for _, cite in pool.pairs}
-    if sender == "老师":
-        teachers = {name for name in names if name.endswith("老师")}
-        if len(teachers) > 1:
-            return "当前范围有多位老师，请在筛选条件中指定发送人后再问。", []
-        if teachers:
-            sender = next(iter(teachers))
-    messages = {}
-    for _, cite in pool.pairs:
-        if cite["sender"] == sender:
-            # 长消息可有多个分块，保留首段并通过引用查看全文。
-            messages.setdefault(cite["msg_id"], cite)
-    if not messages:
-        return prefix + "当前会话和筛选范围内没有找到该发送人的消息，请核对发送人名称或时间范围。", []
-    sources = [
-        dict(cite, ref=i)
-        for i, cite in enumerate(list(messages.values())[-limit:], 1)
+def message_lookup(reader, scope, filters, lookup, period):
+    """Compute statistics over authorized messages, never over ranked top-k chunks."""
+    if lookup.compare:
+        sections, sources = [], []
+        for window in lookup.compare:
+            part = replace(lookup, kind="count", window=window, compare=())
+            scoped = narrow(filters, part)
+            if part.error:
+                return part.error, []
+            text, refs = message_lookup(reader, scope, scoped, part, window.label)
+            sections.append(
+                text.splitlines()[0]
+                + "".join(f"[{len(sources) + ref['ref']}]" for ref in refs)
+            )
+            for ref in refs:
+                sources.append(dict(ref, ref=len(sources) + 1))
+        return "\n".join(sections), sources
+    parts = question_scopes(filters)
+    prefix = f"{period}，" if period else ""
+    wanted = set(lookup.senders)
+    citations = [
+        cite for part in parts for _, cite in ChatPool(reader, scope, part).pairs
     ]
-    lines = [f"{prefix}当前范围内{sender}共发了 {len(messages)} 条消息，以下为最近 {len(sources)} 条摘录（北京时间）。"]
+    citations.sort(key=lambda c: datetime.fromisoformat(c["sent_at"]))
+    if wanted == {"老师"}:
+        teachers = {c["sender"] for c in citations if c["sender"].endswith("老师")}
+        if len(teachers) > 1 and not period and lookup.kind == "overview":
+            return "当前范围有多位老师，请在问题里写明老师姓名。", []
+        wanted = teachers or wanted
+    messages = {}
+    for cite in citations:
+        if wanted and cite["sender"] not in wanted:
+            continue
+        if (
+            lookup.keyword
+            and lookup.keyword.casefold() not in cite["excerpt"].casefold()
+        ):
+            continue
+        messages.setdefault(cite["msg_id"], cite)
+    if not messages:
+        if lookup.keyword:
+            return prefix + f"所选范围没有包含“{lookup.keyword}”的原消息。", []
+        if wanted:
+            return prefix + "当前会话中没有找到该发送人的消息，请核对姓名和日期。", []
+        return prefix + "所选会话中没有该时段的消息。", []
+    rows = list(messages.values())
+    counts = Counter(c["sender"] for c in rows)
+    kind, limit = lookup.kind, lookup.limit
+    sender = next(iter(wanted)) if len(wanted) == 1 else ""
+    if lookup.keyword:
+        prefix += f"包含“{lookup.keyword}”的消息中，"
+    if sender:
+        heading = f"{prefix}当前范围内{sender}共发了 {len(rows)} 条消息"
+    else:
+        heading = (
+            f"{prefix}所选会话共有 {len(rows)} 条消息，涉及 {len(counts)} 位发送人"
+        )
+    lines = [heading + "。"]
+    if lookup.ordinal:
+        if abs(lookup.ordinal) > len(rows):
+            return heading + "，没有对应序号的消息。", []
+        index = lookup.ordinal - 1 if lookup.ordinal > 0 else lookup.ordinal
+        sample = [rows[index]]
+    elif kind in ("ranking", "people") or (
+        len(wanted) > 1 and kind in ("overview", "count")
+    ):
+        leaders = counts.most_common(20)
+        lines.append(
+            "按发言数排列：" + "、".join(f"{name} {n} 条" for name, n in leaders)
+        )
+        if len(counts) > len(leaders):
+            lines.append("仅列出前 20 位。")
+        first = {}
+        for row in rows:
+            first.setdefault(row["sender"], row)
+        sample = [first[name] for name, _ in leaders[:limit]]
+    elif kind == "monthly":
+        months = Counter(format_beijing(r["sent_at"])[:7] for r in rows)
+        peak = max(months.values())
+        lines.append(
+            "发言最多的月份："
+            + "、".join(m for m, n in months.items() if n == peak)
+            + f"（{peak} 条）。"
+        )
+        lines.append(
+            "各月消息数：" + "、".join(f"{m} {n} 条" for m, n in months.items())
+        )
+        sample = rows[:3]
+    elif kind == "first":
+        sample = rows[:limit]
+    elif kind == "count":
+        sample = rows[:1] + (rows[-1:] if len(rows) > 1 else [])
+    elif kind == "last" or (sender and kind != "summary"):
+        sample = rows[-limit:]
+    else:
+        sample = (
+            rows
+            if len(rows) <= limit
+            else [rows[i * (len(rows) - 1) // max(1, limit - 1)] for i in range(limit)]
+        )
+    if kind == "summary":
+        lines.append(
+            f"时间跨度：{format_beijing(rows[0]['sent_at'])} 至 {format_beijing(rows[-1]['sent_at'])}。"
+        )
+        topics = (
+            "提交",
+            "报告",
+            "答辩",
+            "考试",
+            "课程",
+            "实验",
+            "会议",
+            "报名",
+            "截止",
+            "延期",
+            "取消",
+            "通知",
+            "作业",
+            "项目",
+            "安排",
+        )
+        freq = Counter(t for r in rows for t in topics if t in r["excerpt"])
+        if freq:
+            lines.append(
+                "消息中常见的关键词："
+                + "、".join(f"{t}（{n} 条）" for t, n in freq.most_common(6))
+            )
+    sources = [dict(cite, ref=i) for i, cite in enumerate(sample, 1)]
+    lines.append(f"以下为 {len(sample)} 条原文摘录（北京时间）。")
     for item in sources:
-        lines.append(f"[{item['ref']}] {format_beijing(item['sent_at'])}  {item['excerpt']}")
+        label = item["source"] + " · " if len(parts) > 1 else ""
+        lines.append(
+            f"[{item['ref']}] {label}{format_beijing(item['sent_at'])}  {item['sender']}：{item['excerpt']}"
+        )
     return "\n".join(lines), sources
 
 
-async def prepare_answer(workspace, reader, scope, question, recent, filters, mode, tools=None):
-    match = _OVERVIEW.fullmatch(question.strip()) if filters else None
-    if match and not re.search(r"群里|群聊|群$|今天|昨天|本周|上周|最近|大家", match["sender"]):
-        text, sources = await asyncio.to_thread(
-            sender_overview, reader, scope, filters, match["sender"],
-            year=match["before"] or match["after"],
-        )
-
-        async def overview_stream():
-            yield text
-
-        return {"sources": sources, "warnings": warnings_for(sources, filters)}, overview_stream()
-
+async def scoped_tools(agent, reader, scope, question, parts):
     from app.agent.assistant import plan_turn
 
-    result = await plan_turn(workspace.agent, reader, scope, question, filters)
+    if len(parts) == 1:
+        return await plan_turn(agent, reader, scope, question, parts[0])
+    # Keep task extraction separate so one group's reply cannot cancel another's task.
+    sections, sources, warnings, actions = [], [], [], {}
+    for i, part in enumerate(parts, 1):
+        result = await plan_turn(agent, reader, scope, question, part)
+        if result is None:
+            return None
+        text, evidence, group_actions = result
+        offset = len(sources)
+        label = evidence["sources"][0]["source"] if evidence["sources"] else f"会话 {i}"
+        text = re.sub(
+            r"\[(\d+)\]", lambda m, offset=offset: f"[{int(m[1]) + offset}]", text
+        )
+        sections.append(f"【{label}】\n{text}")
+        sources.extend(dict(s, ref=s["ref"] + offset) for s in evidence["sources"])
+        warnings.extend(evidence["warnings"])
+        for key, items in group_actions.items():
+            actions.setdefault(key, []).extend(items)
+    return (
+        "\n\n".join(sections),
+        {"sources": sources, "warnings": list(dict.fromkeys(warnings))},
+        actions,
+    )
+
+
+def retrieve_selected(rag, scope, query, parts):
+    if len(parts) == 1:
+        return rag.retrieve(scope, query, filters=parts[0])
+    if hasattr(rag, "retrieve_many"):
+        groups = rag.retrieve_many(scope, query, parts)
+    else:
+        groups = [rag.retrieve(scope, query, filters=p) for p in parts]
+    # Take the first hit from every selected source before adding more context.
+    hits = [group[i] for i in range(3) for group in groups if i < len(group)]
+    hits = hits[: max(12, len(groups))]
+    hits.sort(key=lambda h: h["chat"]["sent_at"] if "chat" in h else "")
+    return hits
+
+
+async def prepare_answer(
+    workspace, reader, scope, question, recent, filters, mode, tools=None, *, names=None
+):
+    if filters:
+        if names is None:
+            names = {
+                row["sender"]
+                for part in question_scopes(filters)
+                for row in await asyncio.to_thread(reader.select, scope, part)
+            }
+        lookup = interpret(question, recent, names)
+        filters = narrow(filters, lookup)
+        if not filters.get("include_attachments"):
+            await clarify(workspace.agent.provider, question, lookup)
+        if lookup.error or lookup.kind:
+            if lookup.error:
+                text, sources = lookup.error, []
+            else:
+                label = lookup.window.label if lookup.window else ""
+                text, sources = await asyncio.to_thread(
+                    message_lookup, reader, scope, filters, lookup, label
+                )
+
+            if (
+                lookup.kind == "summary"
+                and sources
+                and workspace.agent.provider is not None
+            ):
+                from app.agent.intelligence import read
+
+                reading = await read(
+                    workspace.agent.provider, sources, "聊天摘要", question
+                )
+                if reading.points:
+                    text += "\n依据以上摘录归纳：\n" + "\n".join(reading.points)
+
+            async def overview_stream():
+                yield text
+
+            return {
+                "sources": sources,
+                "warnings": warnings_for(sources, filters),
+            }, overview_stream()
+
+    parts = question_scopes(filters)
+    result = None
+    if parts and not filters.get("include_attachments"):
+        result = await scoped_tools(workspace.agent, reader, scope, question, parts)
+    if not parts or filters.get("include_attachments"):
+        parts.append(None)
     if result is not None:
         text, evidence, actions = result
         if tools is not None:
@@ -117,7 +292,9 @@ async def prepare_answer(workspace, reader, scope, question, recent, filters, mo
     if mode == "hybrid":
         evidence = await workspace.agent.collect(scope, query, question)
     else:
-        hits = await asyncio.to_thread(workspace.rag.retrieve, scope, query, filters=filters)
+        hits = await asyncio.to_thread(
+            retrieve_selected, workspace.rag, scope, query, parts
+        )
         evidence = local_evidence(hits, filters)
     return evidence, workspace.rag.answer_stream(question, recent, evidence)
 
@@ -180,7 +357,7 @@ class RagService(MockIndex):
         if not evidence["sources"]:
             yield "知识库中没有找到足够相关的资料。"
             return
-        if evidence["sources"][0]["type"] == "chat":
+        if all(s["type"] == "chat" for s in evidence["sources"]):
             yield "按发送时间整理的原消息（北京时间）\n"
             for item in evidence["sources"]:
                 sent_at = format_beijing(item["sent_at"])

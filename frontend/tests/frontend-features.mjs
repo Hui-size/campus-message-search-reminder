@@ -441,13 +441,20 @@ try {
 
   await page.locator(".nav-link").filter({ hasText: "智能问答" }).click();
   const questionScope = page.getByLabel("检索来源");
-  await questionScope.selectOption({ index: 1 });
+  async function onlySource(index) {
+    await questionScope.click();
+    const choices = page.locator(".qa-choices:visible");
+    await choices.getByText("仅选").nth(index).click();
+    await choices.getByText("确定").click();
+    await choices.waitFor({ state: "hidden" });
+  }
+  await onlySource(1);
   await page.getByPlaceholder("输入问题").fill("报名答辩");
   await click("提问");
   await page.locator(".citation").first().waitFor();
-  await questionScope.selectOption({ index: 0 });
-  await page.waitForFunction(() => !document.querySelector(".citation"));
-  assert.equal(await page.locator(".citation").count(), 0);
+  await onlySource(0);
+  assert.ok(await page.locator(".citation").first().isVisible());
+  assert.ok(await page.locator(".qa-entry[aria-current=true]").isVisible());
 
   await page.locator(".nav-link").filter({ hasText: "报告生成" }).click();
   await click("新建报告");

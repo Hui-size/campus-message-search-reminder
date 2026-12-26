@@ -128,6 +128,16 @@ def test_sender_overview_calendar_year(cloud):
         assert "event: done" in result
         return result
 
+    for question in ("我想知道2017年的发送的信息", "2017年有哪些消息？", "查看2017年的聊天记录"):
+        overview = ask(question)
+        assert "共有 3 条消息" in overview and "2 位发送人" in overview
+        assert all(item in overview for item in ("元旦安排", "其他人正文", "年末通知"))
+        assert "前一年" not in overview and "下一年" not in overview
+    assert "共有 2 条消息" in ask("请帮我查找2017年1月1日的消息")
+    assert "共有 1 条消息" in ask("2017年12月的消息")
+    assert "日期无效" in ask("2017年2月29日的消息")
+    assert "没有该时段的消息" in ask("2019年发的消息")
+    assert "唐宁共发了 2 条" in ask("我想知道2017年唐宁发送的信息")
     answer = ask("2017年唐宁说了什么内容")
     assert "唐宁共发了 2 条" in answer and "元旦安排" in answer and "年末通知" in answer
     assert not any(t in answer for t in ("前一年", "下一年", "其他人正文"))
@@ -136,6 +146,47 @@ def test_sender_overview_calendar_year(cloud):
     assert "没有交集" in ask("2017年唐宁说了什么", end_at="2017-01-01T00:00:00+08:00")
     assert "没有找到" in ask("2017年唐宁说了什么", sender="李明")
     index.search.assert_not_called()
+
+
+def test_multiple_sources_and_delete_history(cloud):
+    c, kb, index, provider = cloud
+    ids = []
+    for label in ["甲", "乙", "丙"]:
+        group = c.post("message-sources", json=dict(kb_id=kb, name=label, kind="group"))
+        sid = group.json()["data"]["source_id"]
+        ids.append(sid)
+        c.post("chat-imports", data=dict(kb_id=kb, source_id=sid,
+               text=f"2017-01-01 08:00 | 唐宁 | {label}组提交报告"))
+    cid = c.post("chat/conversations", json=dict(kb_id=kb, title="测试")).json()["data"]["conversation_id"]
+    filters = dict(source_id=ids[0], additional_source_ids=[ids[1]])
+    data = dict(kb_id=kb, conversation_id=cid, mode="local", question="2017年唐宁说了什么", filters=filters)
+    text = c.post("chat/stream", json=data).text
+    assert "共发了 2 条" in text and "甲组" in text and "乙组" in text and "丙组" not in text
+    for extra, status in [([str(uuid4())], 404), ([ids[0]], 422)]:
+        bad = dict(data, filters=dict(filters, additional_source_ids=extra))
+        assert c.post("chat/stream", json=bad).status_code == status
+
+    async def stream(prompt):
+        assert "甲组" in prompt and "乙组" in prompt and "丙组" not in prompt
+        yield "测试[1][2]"
+
+    provider.stream = stream
+    provider.embed_sync.reset_mock()
+    result = c.post("chat/stream", json=dict(data, question="提交报告")).text
+    assert "event: done" in result and "丙组" not in result
+    assert provider.embed_sync.call_count == 1
+    path = "chat/conversations/" + cid
+    assert len(c.get(path + "/messages").json()["data"]) == 4
+    owner = c.headers["Authorization"]
+    other = dict(username="u" + uuid4().hex[:12], password="other-45678")
+    c.post("auth/register", json=other)
+    token = c.post("auth/login", json=other).json()["data"]["access_token"]
+    assert c.delete(path, headers={"Authorization": "Bearer " + token}).status_code == 404
+    assert c.headers["Authorization"] == owner
+    assert c.delete(path).status_code == 200
+    assert c.get(path + "/messages").status_code == 404
+    assert c.delete(path).status_code == 404
+    assert len(c.get("chat-messages", params=dict(kb_id=kb, source_id=ids[0])).json()["data"]) == 1
 
 
 def test_import_progress_visible_only_while_indexing(cloud):

@@ -33,41 +33,90 @@ const emit = defineEmits<{
   review: [draft: TaskDraft];
   ignore: [key: string];
   conversation: [string];
+  remove: [Model["Conversation"]];
   source: [];
   scope: [];
   submit: [];
   retry: [];
 }>();
-const group = defineModel<string>("group", { required: true });
-const sender = defineModel<string>("sender", { required: true });
-const start = defineModel<string>("start", { required: true });
-const end = defineModel<string>("end", { required: true });
+const group = defineModel<string[]>("group", { required: true });
 const input = defineModel<string>("input", { required: true });
 const hybrid = defineModel<boolean>("hybrid", { required: true });
 const sentLabel = (date: string) =>
   day(date) === day(new Date().toISOString())
     ? displayTime(date).slice(11)
     : displayTime(date).slice(5);
-const filters = ref(false),
-  showHistory = ref(true),
+const showHistory = ref(true),
   query = ref(""),
   thread = ref<HTMLElement>(),
   editor = ref<HTMLTextAreaElement>();
-const sourceName = computed(
-  () => props.groups.find((g) => g.source_id === group.value)?.name,
-);
-const range = computed(() =>
-  [
-    sender.value.trim(),
-    start.value || end.value
-      ? (start.value.replace("T", " ") || "最早") +
-        " 至 " +
-        (end.value.replace("T", " ") || "最新")
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" · "),
-);
+const choices = computed(() => [
+  { id: "", label: "普通附件" },
+  ...props.groups.map((s) => ({
+    id: s.source_id,
+    label: sourceLabel(s, props.groups),
+  })),
+]);
+const selection = ref<string[]>([]);
+const picking = ref(false);
+const hasChats = computed(() => group.value.some(Boolean));
+const sourceName = computed(() => {
+  const selected = choices.value.filter((c) => group.value.includes(c.id));
+  return selected.length === group.value.length
+    ? selected.map((c) => c.label).join("、")
+    : "";
+});
+function applySelection() {
+  if (!selection.value.length || props.busy) return;
+  picking.value = false;
+  if (
+    selection.value.length === group.value.length &&
+    selection.value.every((id) => group.value.includes(id))
+  ) {
+    if (props.unknownScope) emit("scope");
+    return;
+  }
+  group.value = [...selection.value];
+  emit("source");
+}
+const menu = ref<{ chat: Model["Conversation"]; left: number; top: number }>();
+function openMenu(
+  event: MouseEvent | KeyboardEvent,
+  chat: Model["Conversation"],
+) {
+  if (props.busy) return;
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  menu.value = {
+    chat,
+    left: Math.max(
+      4,
+      Math.min(
+        event instanceof MouseEvent ? event.clientX : rect.left,
+        window.innerWidth - 156,
+      ),
+    ),
+    top: Math.max(
+      4,
+      Math.min(
+        event instanceof MouseEvent ? event.clientY : rect.bottom,
+        window.innerHeight - 58,
+      ),
+    ),
+  };
+  nextTick(() =>
+    document
+      .querySelector<HTMLButtonElement>(".qa-delete-menu button")
+      ?.focus(),
+  );
+}
+function closeMenu() {
+  menu.value = undefined;
+}
+function requestRemoval() {
+  const chat = menu.value?.chat;
+  closeMenu();
+  if (chat && !props.busy) emit("remove", chat);
+}
 const conversations = computed(() =>
   props.chats
     .filter((c) =>
@@ -83,7 +132,7 @@ function heading(date: string) {
   return d;
 }
 const samples = computed(() =>
-  group.value
+  hasChats.value
     ? [
         "项目报告什么时候提交？",
         "答辩地点有变化吗？",
@@ -100,12 +149,7 @@ function fill(text: string) {
   editor.value?.focus();
 }
 function send() {
-  if (
-    !props.busy &&
-    !props.failed &&
-    (!group.value || sourceName.value) &&
-    input.value.trim()
-  )
+  if (!props.busy && !props.failed && sourceName.value && input.value.trim())
     emit("submit");
 }
 function keydown(e: KeyboardEvent) {
@@ -121,10 +165,6 @@ async function copy(text: string) {
   } catch {
     ElMessage.warning("无法访问剪贴板，请选中回答复制");
   }
-}
-function clearFilters() {
-  sender.value = start.value = end.value = "";
-  emit("scope");
 }
 const collapsed = ref(new Set<string>());
 function toggle(id: string) {
@@ -145,8 +185,9 @@ function close() {
 }
 function escape(e: KeyboardEvent) {
   if (e.key === "Escape") {
-    if (active.value) close();
-    else filters.value = false;
+    if (menu.value) closeMenu();
+    else if (picking.value) picking.value = false;
+    else if (active.value) close();
   }
 }
 async function locate(s: Evidence) {
@@ -217,19 +258,12 @@ watch(
     if (
       !busy &&
       old &&
-      !filters.value &&
       !props.failed &&
       document.activeElement === document.body
     )
       editor.value?.focus();
   },
   { flush: "post" },
-);
-watch(
-  () => props.unknownScope,
-  (unknown) => {
-    if (unknown) filters.value = false;
-  },
 );
 function trackScroll() {
   const el = thread.value;
@@ -289,39 +323,74 @@ onBeforeUnmount(() => {
   <div class="qa">
     <div class="qa-bar">
       <span>检索范围</span>
-      <div class="qa-picker">
-        <Glyph :name="group ? 'chat' : 'folder'" :size="17" />
-        <b class="cut">{{
-          group ? sourceName || "来源不可用" : "普通附件"
-        }}</b><Glyph name="down" :size="14" />
-        <select
-          v-model="group"
-          :disabled="busy"
-          aria-label="检索来源"
-          @change="
-            emit('source');
-            filters = false;
-          "
-        >
-          <option value="">普通附件</option>
-          <option v-for="s in groups" :key="s.source_id" :value="s.source_id">
-            {{ sourceLabel(s, groups) }}
-          </option>
-        </select>
-      </div>
-      <button
-        v-if="group"
-        class="plain qa-filter"
-        :aria-label="filters ? '收起筛选' : '筛选条件'"
-        :aria-expanded="filters"
-        :title="range || '按发送人和时间筛选'"
-        @click="filters = !filters"
+      <el-popover
+        v-model:visible="picking"
+        trigger="click"
+        placement="bottom-start"
+        :width="300"
+        @show="selection = [...group]"
       >
-        <Glyph name="filter" :size="16" /><span class="cut">{{
-          range || "筛选条件"
-        }}</span>
-      </button>
-      <label v-else-if="!cloudRag" class="qa-hybrid"
+        <template #reference>
+          <button
+            class="plain qa-picker"
+            aria-label="检索来源"
+            :title="sourceName"
+            :disabled="busy"
+            :aria-expanded="picking"
+          >
+            <Glyph :name="hasChats ? 'chat' : 'folder'" :size="17" />
+            <b class="cut">{{
+              !sourceName
+                ? "来源不可用"
+                : group.length > 1
+                  ? "已选 " + group.length + " 个来源"
+                  : sourceName
+            }}</b>
+            <Glyph name="down" :size="14" />
+          </button>
+        </template>
+        <div class="qa-choices">
+          <header>
+            检索范围 · 可多选
+            <button class="plain" @click="selection = choices.map((c) => c.id)">
+              全选
+            </button>
+          </header>
+          <div class="qa-options">
+            <div v-for="choice in choices" :key="choice.id">
+              <label
+                ><input
+                  type="checkbox"
+                  v-model="selection"
+                  :value="choice.id"
+                />
+                <span class="cut" :title="choice.label">{{
+                  choice.label
+                }}</span>
+              </label>
+              <button class="plain" @click="selection = [choice.id]">
+                仅选
+              </button>
+            </div>
+          </div>
+          <footer>
+            <small>{{
+              selection.length
+                ? "已选 " + selection.length + " 项"
+                : "至少选择一项"
+            }}</small>
+            <el-button size="small" @click="picking = false">取消</el-button>
+            <el-button
+              size="small"
+              type="primary"
+              :disabled="busy || !selection.length"
+              @click="applySelection"
+              >确定</el-button
+            >
+          </footer>
+        </div>
+      </el-popover>
+      <label v-if="!hasChats && !cloudRag" class="qa-hybrid"
         ><input
           type="checkbox"
           v-model="hybrid"
@@ -342,31 +411,8 @@ onBeforeUnmount(() => {
         <Glyph name="history" :size="17" />历史会话
       </button>
     </div>
-    <fieldset class="scope qa-scope" v-if="filters && group" :disabled="busy">
-      <label
-        >发送人<input
-          v-model="sender"
-          placeholder="全部发送人"
-          maxlength="255"
-          @input="emit('scope')"
-      /></label>
-      <label
-        >开始时间（含）<input
-          v-model="start"
-          type="datetime-local"
-          @input="emit('scope')"
-      /></label>
-      <label
-        >结束时间（不含）<input
-          v-model="end"
-          type="datetime-local"
-          @input="emit('scope')"
-      /></label>
-      <button class="plain tool" @click="clearFilters">重置</button>
-      <p>按北京时间筛选。修改范围会开启新对话，原对话保留在历史会话中。</p>
-    </fieldset>
     <div v-if="unknownScope" class="qa-hint">
-      历史记录未保存原检索条件，继续提问前请核对上方范围。
+      请核对上方检索范围，确认后可在这段对话中继续提问。
     </div>
     <div class="qa-layout">
       <section class="qa-main">
@@ -386,9 +432,11 @@ onBeforeUnmount(() => {
             <h2>想了解什么？</h2>
             <p>
               {{
-                group
-                  ? "从当前会话中查找消息，点击引用可核对前后文。"
-                  : "从当前知识库的附件中查找答案，也可以切换到聊天记录。"
+                group.length > 1
+                  ? "在所选来源中检索。查聊天记录时，可以直接在问题里写日期和姓名。"
+                  : hasChats
+                    ? "直接在问题里写日期或姓名，点击引用可核对原消息。"
+                    : "从当前知识库的附件中查找答案，也可以切换到聊天记录。"
               }}
             </p>
             <button
@@ -576,9 +624,7 @@ onBeforeUnmount(() => {
               ><span v-if="input.length > 3500">{{ input.length }} / 4000</span>
               <button
                 class="primary-action"
-                :disabled="
-                  busy || failed || !input.trim() || (!!group && !sourceName)
-                "
+                :disabled="busy || failed || !input.trim() || !sourceName"
                 @click="send"
               >
                 <Glyph name="send" :size="16" />{{
@@ -675,13 +721,12 @@ onBeforeUnmount(() => {
             </div>
             <button
               class="plain qa-entry"
-              :title="c.title"
+              :title="c.title + ' · 右键删除会话'"
+              @contextmenu.prevent="openMenu($event, c)"
+              @keydown.shift.f10.prevent="openMenu($event, c)"
               :disabled="busy"
               :aria-current="c.conversation_id === cid ? 'true' : undefined"
-              @click="
-                filters = false;
-                emit('conversation', c.conversation_id);
-              "
+              @click="emit('conversation', c.conversation_id)"
             >
               <Glyph name="chat" :size="16" /><span class="cut">{{
                 c.title
@@ -695,6 +740,24 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </div>
+    <Teleport to="body">
+      <div
+        v-if="menu"
+        class="qa-menu-mask"
+        @click="closeMenu"
+        @contextmenu.prevent="closeMenu"
+      >
+        <div
+          role="menu"
+          class="qa-delete-menu"
+          :style="{ left: menu.left + 'px', top: menu.top + 'px' }"
+        >
+          <button class="plain" role="menuitem" @click.stop="requestRemoval">
+            删除会话
+          </button>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 <style>
@@ -757,19 +820,71 @@ onBeforeUnmount(() => {
 .qa-picker svg:last-of-type {
   margin-left: auto;
 }
-.qa-picker select {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
+.qa-choices header,
+.qa-choices footer,
+.qa-options > div,
+.qa-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qa-choices header,
+.qa-choices footer {
+  justify-content: space-between;
+  padding: 4px;
+  color: var(--muted);
+}
+.qa-choices small {
+  margin-right: auto;
+  font-size: 13px;
+}
+.qa-choices .plain {
+  font-size: 13px;
+  padding: 3px 6px;
+}
+.qa-options {
+  max-height: min(320px, 48vh);
+  overflow: auto;
+  margin: 6px 0 10px;
+  padding: 6px 0;
+  border-block: 1px solid var(--line);
+}
+.qa-options label {
+  flex: 1;
+  min-width: 0;
   cursor: pointer;
+  height: 36px;
+}
+.qa-options input {
+  accent-color: var(--dark);
+}
+.qa-options > div:hover {
+  background: var(--soft);
+}
+.qa-menu-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+}
+.qa-delete-menu {
+  position: absolute;
+  width: 148px;
+  padding: 5px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 5px 20px #2022311c;
+}
+.qa-delete-menu button {
   width: 100%;
+  padding: 8px;
+  color: #bc3535;
 }
 .qa-picker:hover,
 .qa-picker:focus-within {
   background: var(--soft);
   border-color: #c7c7d2;
 }
-.qa-bar .qa-filter,
 .qa-history-toggle {
   height: 32px;
   padding: 0 7px;
@@ -779,8 +894,7 @@ onBeforeUnmount(() => {
   margin-left: auto;
   flex: none;
 }
-.qa-history-toggle[aria-pressed="true"],
-.qa-filter[aria-expanded="true"] {
+.qa-history-toggle[aria-pressed="true"] {
   color: var(--ink);
   background: var(--soft);
 }
@@ -792,33 +906,6 @@ onBeforeUnmount(() => {
 .qa-hybrid input {
   accent-color: var(--dark);
 }
-.qa-scope {
-  display: flex;
-  gap: 10px 16px;
-  flex-wrap: wrap;
-  align-items: end;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: var(--soft);
-  margin: 0;
-  padding: 12px 20px;
-}
-.qa-scope label {
-  margin: 0;
-  font-size: 13px;
-}
-.qa-scope input {
-  display: block;
-  font-size: 14px;
-  margin-top: 4px;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  height: 34px;
-  padding: 0 8px;
-  width: 203px;
-}
-.qa-scope p,
 .qa-hint {
   width: 100%;
   margin: 0;
@@ -1164,9 +1251,6 @@ onBeforeUnmount(() => {
   }
   .qa .evidence-row {
     gap: 5px;
-  }
-  .qa-scope input {
-    width: 190px;
   }
 }
 

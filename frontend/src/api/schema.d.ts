@@ -162,6 +162,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除问答会话及其历史消息 */
+        delete: operations["delete_conversation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/conversations/{conversation_id}/messages": {
         parameters: {
             query?: never;
@@ -788,7 +805,7 @@ export interface components {
             question: string;
             /** @enum {string} */
             mode: "local" | "hybrid";
-            filters?: components["schemas"]["ChatFilters"];
+            filters?: components["schemas"]["QuestionFilters"];
         };
         /**
          * @example {
@@ -1132,6 +1149,25 @@ export interface components {
             /** Format: uuid */
             msg_id: string;
             position: number;
+        };
+        /**
+         * @example {
+         *       "source_id": "00000000-0000-4000-8000-000000000020",
+         *       "sender": "张老师",
+         *       "start_at": "2026-12-22T00:00:00+08:00",
+         *       "end_at": "2026-12-23T00:00:00+08:00"
+         *     }
+         */
+        QuestionFilters: {
+            /** Format: uuid */
+            source_id: string;
+            sender?: string;
+            /** Format: date-time */
+            start_at?: string;
+            /** Format: date-time */
+            end_at?: string;
+            additional_source_ids?: string[];
+            include_attachments?: boolean;
         };
         /**
          * @example {
@@ -2221,6 +2257,61 @@ export interface operations {
                         /** Format: uuid */
                         request_id: string;
                         data: components["schemas"]["Conversation"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除问答会话及其历史消息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": {
+                     *         "deleted": true
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: components["schemas"]["Deleted"];
                     };
                 };
             };

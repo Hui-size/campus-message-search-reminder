@@ -1210,6 +1210,83 @@
         }
       }
     },
+    "/api/chat/conversations/{conversation_id}": {
+      "delete": {
+        "summary": "删除问答会话及其历史消息",
+        "operationId": "delete_conversation",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除问答会话及其历史消息",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Deleted"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": {
+                    "deleted": true
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/chat/conversations/{conversation_id}/messages": {
       "get": {
         "summary": "会话消息",
@@ -4124,7 +4201,7 @@
             ]
           },
           "filters": {
-            "$ref": "#/components/schemas/ChatFilters"
+            "$ref": "#/components/schemas/QuestionFilters"
           }
         },
         "required": [
@@ -4925,6 +5002,51 @@
             "chunk_id": "00000000-0000-4000-8000-000000000023",
             "msg_id": "00000000-0000-4000-8000-000000000021",
             "position": 0
+          }
+        ]
+      },
+      "QuestionFilters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sender": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "additional_source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "uniqueItems": true
+          },
+          "include_attachments": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "examples": [
+          {
+            "source_id": "00000000-0000-4000-8000-000000000020",
+            "sender": "张老师",
+            "start_at": "2026-12-22T00:00:00+08:00",
+            "end_at": "2026-12-23T00:00:00+08:00"
           }
         ]
       },

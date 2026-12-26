@@ -31,10 +31,7 @@ const session = useSession(),
   busy = ref(false),
   tab = ref("消息中心");
 const groups = ref<Source[]>([]),
-  group = ref(""),
-  sender = ref(""),
-  start = ref(""),
-  end = ref("");
+  group = ref<string[]>([""]);
 const selectedReport = ref("");
 const reportAnalysis = ref<Model["Analysis"]>();
 const reportSource = ref(""),
@@ -144,7 +141,10 @@ const asking = ref(""),
 // Conversation summaries do not carry filters. Keep exact scopes in memory only.
 const scopes = new Map<
   string,
-  { group: string; sender: string; start: string; end: string; hybrid: boolean }
+  {
+    group: string[];
+    hybrid: boolean;
+  }
 >();
 function clearConversation() {
   historyFailed.value = unknownScope.value = false;
@@ -153,12 +153,18 @@ function clearConversation() {
   messages.value = [];
 }
 function resetScope() {
-  sender.value = start.value = end.value = "";
   hybrid.value = false;
-  clearConversation();
+  scopeChanged();
 }
 function scopeChanged() {
-  clearConversation();
+  // Keep the thread and its citations, but retire actions from the old scope.
+  toolTurn.value = undefined;
+  unknownScope.value = false;
+  if (!cid.value) return;
+  scopes.set(cid.value, {
+    group: [...group.value],
+    hybrid: hybrid.value,
+  });
 }
 
 async function sourcePurged(id: string, removed: boolean) {
@@ -167,8 +173,9 @@ async function sourcePurged(id: string, removed: boolean) {
     stopReports();
     reportAnalysis.value = undefined;
   }
-  if (group.value === id) {
-    if (removed) group.value = "";
+  if (group.value.includes(id)) {
+    if (removed) group.value = group.value.filter((value) => value !== id);
+    if (!group.value.length) group.value = [""];
     resetScope();
   }
   await load();
@@ -251,7 +258,7 @@ async function select(k: string) {
   reminders.value = [];
   sync.value = "正在加载";
   session.kb = k;
-  group.value = sender.value = start.value = end.value = "";
+  group.value = [""];
   reportSource.value = reportStart.value = reportEnd.value = "";
   selectedReport.value = "";
   reportAnalysis.value = undefined;
@@ -460,6 +467,30 @@ async function history() {
     return false;
   }
 }
+async function removeConversation(chat: Model["Conversation"]) {
+  const kb = session.kb;
+  const id = chat.conversation_id;
+  try {
+    await ElMessageBox.confirm(
+      "确定删除「" +
+        chat.title +
+        "」及全部问答记录？删除后无法恢复。原聊天消息、附件和待办会保留。",
+      "删除历史会话",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  if (!alive || kb !== session.kb) return;
+  await run(async () => {
+    await api("/chat/conversations/" + id, "DELETE");
+    if (!alive || kb !== session.kb) return;
+    chats.value = chats.value.filter((item) => item.conversation_id !== id);
+    scopes.delete(id);
+    if (cid.value === id) clearConversation();
+    ElMessage.success("已删除问答会话");
+  });
+}
 function conversationChanged(id: string) {
   if (busy.value) return;
   input.value = "";
@@ -468,14 +499,13 @@ function conversationChanged(id: string) {
   const saved = scopes.get(id);
   const scope =
     saved &&
-    (!saved.group || groups.value.some((s) => s.source_id === saved.group))
+    saved.group.every(
+      (id) => !id || groups.value.some((s) => s.source_id === id),
+    )
       ? saved
       : undefined;
   unknownScope.value = !scope;
-  group.value = scope?.group || "";
-  sender.value = scope?.sender || "";
-  start.value = scope?.start || "";
-  end.value = scope?.end || "";
+  group.value = scope?.group || [""];
   hybrid.value = !!scope?.hybrid && !cloudRag.value;
   stopConversation();
   messages.value = [];
@@ -497,12 +527,13 @@ function localRange(
     throw Error("结束时间必须晚于开始时间");
   return range;
 }
-function chatFilters(): Model["ChatFilters"] | undefined {
-  if (!group.value || tab.value !== "问答") return undefined;
+function chatFilters(): Model["QuestionFilters"] | undefined {
+  const [first, ...others] = group.value.filter(Boolean).sort();
+  if (!first || tab.value !== "问答") return undefined;
   return {
-    source_id: group.value,
-    ...(sender.value.trim() ? { sender: sender.value.trim() } : {}),
-    ...localRange(start.value, end.value),
+    source_id: first,
+    ...(others.length ? { additional_source_ids: others } : {}),
+    ...(group.value.includes("") ? { include_attachments: true } : {}),
   };
 }
 async function submit() {
@@ -526,20 +557,27 @@ async function submit() {
         (g) => g.name.length >= 2 && question.includes(g.name),
       )
     : [];
+  const chatsSelected = group.value.some(Boolean);
   if (
-    (!group.value && matches.length > 1) ||
-    (group.value &&
-      matches.length &&
-      !matches.some((g) => g.source_id === group.value)) ||
-    new Set(matches.map((g) => g.name)).size > 1
+    (!chatsSelected && matches.length > 1) ||
+    (chatsSelected &&
+      matches.some(
+        (g) =>
+          !matches.some(
+            (s) => s.name === g.name && group.value.includes(s.source_id),
+          ),
+      ))
   )
-    throw Error("提到的群聊与检索范围不明确，请选择一个群聊后提问");
-  if (!group.value && matches.length === 1) {
-    group.value = matches[0].source_id;
+    throw Error("请在检索范围中勾选问题涉及的会话");
+  if (!chatsSelected && matches.length === 1) {
+    group.value = [matches[0].source_id];
     resetScope();
   }
-  if (!group.value && /群里|群聊|整理成待办|提取待办/.test(question))
-    throw Error("请先在检索来源选择要整理的群聊");
+  if (
+    !group.value.some(Boolean) &&
+    /群里|群聊|整理成待办|提取待办/.test(question)
+  )
+    throw Error("请先在检索范围中勾选聊天会话");
   const filters = chatFilters();
   const mode = hybrid.value && !filters ? "hybrid" : "local";
   const serial = ++askSerial;
@@ -561,18 +599,10 @@ async function submit() {
     cid.value = conversation;
     chats.value = [created, ...chats.value];
   }
-  scopes.set(conversation, {
-    group: group.value,
-    sender: sender.value,
-    start: start.value,
-    end: end.value,
-    hybrid: hybrid.value,
-  });
-  unknownScope.value = false;
+  scopeChanged();
   asking.value = question;
   try {
     let candidates: TaskDraft[] = [];
-    toolTurn.value = undefined;
     await ask(
       { kb_id: kb, mode, question, conversation_id: conversation, filters },
       (event, value) => {
@@ -808,12 +838,10 @@ onBeforeUnmount(() => {
             :unknown-scope="unknownScope"
             :failed="historyFailed"
             v-model:group="group"
-            v-model:sender="sender"
-            v-model:start="start"
-            v-model:end="end"
             v-model:hybrid="hybrid"
             v-model:input="input"
             @conversation="conversationChanged"
+            @remove="removeConversation"
             @scope="scopeChanged"
             @source="resetScope"
             @submit="run(submit)"

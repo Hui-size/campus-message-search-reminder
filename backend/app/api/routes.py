@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from app.contracts import ContractError
 from app.core.config import SPEC, now, uid
 from app.db.memory import require
+from app.rag.chat import question_scopes
 from app.rag.qa import prepare_answer
 from app.services.workspace import Workspace
 
@@ -259,6 +260,17 @@ async def chats(kb_id: UUID, w=auth):
     )
 
 
+@router.delete("/chat/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: UUID, w=auth):
+    cid = str(conversation_id)
+    require(cid in w.repo.chats)
+    require(cid not in w.busy, "BUSY", "会话生成中")
+    for message in w.repo.messages.pop(cid, []):
+        w.turn_filters.pop(message["message_id"], None)
+    del w.repo.chats[cid]
+    return ok({"deleted": True})
+
+
 @router.get("/chat/conversations/{conversation_id}/messages")
 async def messages(conversation_id: UUID, w=auth):
     require(str(conversation_id) in w.repo.chats)
@@ -291,9 +303,11 @@ async def stream(data=body("ChatInput"), w=auth):
     require(w.repo.chats.get(c, {}).get("kb_id") == scope["kb_id"])
     require(c not in w.busy, "BUSY", "会话生成中")
     filters = data.get("filters")
-    allowed = set()
+    allowed = {}
     if filters is not None:
-        allowed = {row["msg_id"] for row in w.inbox.select(scope, filters)}
+        require(mode == "local", "VALIDATION_ERROR", "筛选问答仅支持本地模式")
+        allowed = {row["msg_id"]: row["sender"] for part in question_scopes(filters)
+                   for row in w.inbox.select(scope, part)}
     history = w.repo.messages[c]
     request_id = uid()
 
@@ -322,7 +336,7 @@ async def stream(data=body("ChatInput"), w=auth):
             ]
             tools = {}
             evidence, stream_parts = await prepare_answer(
-                w, w.inbox, scope, q, recent, filters, mode, tools
+                w, w.inbox, scope, q, recent, filters, mode, tools, names=set(allowed.values())
             )
             answer = ""
             async for part in stream_parts:

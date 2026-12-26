@@ -31,7 +31,7 @@ from app.db.tables import (
 )
 from app.documents.parsers.mock import parse
 from app.documents.splitter import split
-from app.rag.chat import bounds
+from app.rag.chat import bounds, question_scopes
 from app.rag.qa import RagService
 from app.services.chat_batch import build_chat_batch
 
@@ -1462,6 +1462,17 @@ class PersistentWorkspace:
                 return True
         return False
 
+    def delete_conversation(self, conversation_id: str) -> dict:
+        with self.db.write() as connection:
+            self.conversation(connection, conversation_id, lock=True)
+            require(conversation_id not in self.busy, "BUSY", "会话生成中")
+            for table in (messages, conversations):
+                connection.execute(delete(table).where(
+                    table.c.user_id == self.user["user_id"],
+                    table.c.conversation_id == conversation_id,
+                ))
+        return {"deleted": True}
+
     def history(self, conversation_id: str) -> list[dict]:
         with self.db.read() as connection:
             rows = self.list_messages(connection, conversation_id)
@@ -1483,18 +1494,18 @@ class PersistentWorkspace:
 
     def begin_generation(
         self, kb_id: str, conversation_id: str, mode: str, filters: dict | None
-    ) -> tuple[dict, list[dict], set[str]]:
+    ) -> tuple[dict, list[dict], dict[str, str]]:
         scope = self.scope(kb_id)
         if filters is not None:
             require(mode == "local", "VALIDATION_ERROR", "筛选问答仅支持本地模式")
             require(bool(filters.get("source_id")), "VALIDATION_ERROR", "筛选必须指定会话")
-            bounds(filters)
+        parts = question_scopes(filters)
         with self.db.read() as connection:
             require(self.conversation(connection, conversation_id)["kb_id"] == kb_id)
             history = self.list_messages(connection, conversation_id)
         allowed = {
-            row["msg_id"] for row in self.select(scope, filters)
-        } if filters is not None else set()
+            row["msg_id"]: row["sender"] for part in parts for row in self.select(scope, part)
+        }
         return scope, history, allowed
 
     def save_turn(

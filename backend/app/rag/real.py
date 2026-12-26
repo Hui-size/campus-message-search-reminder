@@ -176,7 +176,12 @@ class RealRagService:
     ) -> list[Hit]:
         return self.diagnose(scope, query, top_k, filters)[0]
 
-    def diagnose(self, scope, query, top_k=3, filters=None):
+    def retrieve_many(self, scope, query, parts):
+        # Share the query embedding only within this request, never across accounts.
+        vectors = []
+        return [self.diagnose(scope, query, filters=part, vectors=vectors)[0] for part in parts]
+
+    def diagnose(self, scope, query, top_k=3, filters=None, *, vectors=None):
         trace = {"bm25": [], "milvus": [], "rrf": {}, "rerank": {}}
         pool = None
         if filters is not None:
@@ -194,7 +199,11 @@ class RealRagService:
             else bm25(list(ready.values()), query)
         )
         docs = {c["doc_id"] for c in ready.values()}
-        vector = self.vectors([query])[0]
+        if vectors is None:
+            vectors = []
+        if not vectors:
+            vectors.append(self.vectors([query])[0])
+        vector = vectors[0]
         if pool:
             allowed = {cid: chunk["doc_id"] for cid, chunk in ready.items()}
             matches = execute(

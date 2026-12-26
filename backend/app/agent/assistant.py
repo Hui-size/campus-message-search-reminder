@@ -73,14 +73,14 @@ async def plan_turn(agent, reader, scope, question, filters):
         if not named and prefix and not prefix.endswith(
             ("今天", "昨天", "最近", "本周", "上周", "这周", "请问", "看看", "总结", "群里", "群", "的")
         ):
-            return reply("请核对老师姓名，或在筛选条件中指定发送人。")
+            return reply("请在问题里写明老师的完整姓名。")
         if len(named or teachers) > 1:
-            return reply("当前范围有多位老师，请在筛选条件中指定发送人。")
+            return reply("当前范围有多位老师，请在问题里写明老师姓名。")
         rows = [r for r in rows if r["sender"] in (named or teachers)]
     if not rows:
         return reply("所选范围内没有消息，请检查群聊、发送人和发送时间。")
     if len(rows) > 100:
-        return reply(f"范围内有 {len(rows)} 条消息，请按发送时间或发送人缩小到 100 条以内再整理。")
+        return reply(f"范围内有 {len(rows)} 条消息，请在问题中指定更短的日期范围，缩小到 100 条以内再整理。")
     sources = await asyncio.to_thread(agent._chat_sources, scope, filters, rows)
     refs = {s["msg_id"]: s["ref"] for s in sources}
     if len(refs) != len(rows):

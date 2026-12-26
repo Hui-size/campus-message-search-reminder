@@ -147,12 +147,17 @@ class Reminder(TaskFields):
     source_missing: bool
 
 
+class QuestionFilters(ChatFilters):
+    additional_source_ids: NotRequired[list[str]]
+    include_attachments: NotRequired[bool]
+
+
 class ChatInput(TypedDict):
     kb_id: str
     conversation_id: str
     question: str
     mode: Mode
-    filters: NotRequired[ChatFilters]
+    filters: NotRequired[QuestionFilters]
 
 
 class AnalyzeInput(TypedDict):

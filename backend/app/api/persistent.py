@@ -184,6 +184,10 @@ def create_router(
     async def chats(kb_id: UUID, w=protected):
         return ok(w.list_conversations(str(kb_id)))
 
+    @router.delete("/chat/conversations/{conversation_id}")
+    async def delete_conversation(conversation_id: UUID, w=protected):
+        return ok(w.delete_conversation(str(conversation_id)))
+
     @router.get("/chat/conversations/{conversation_id}/messages")
     async def history(conversation_id: UUID, w=protected):
         return ok(w.history(str(conversation_id)))
@@ -241,7 +245,7 @@ def create_router(
                 ]
                 tools = {}
                 evidence, stream_parts = await prepare_answer(
-                    w, w, scope, question, recent, filters, mode, tools
+                    w, w, scope, question, recent, filters, mode, tools, names=set(allowed.values())
                 )
                 answer = ""
                 async for part in stream_parts:
