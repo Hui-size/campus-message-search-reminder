@@ -79,6 +79,18 @@ function reset() {
   tab.value = "全部";
   oldest.value = false;
 }
+function reveal(id: string) {
+  if (!results.value.some((r) => r.report_id === id)) reset();
+  raw.value = false;
+  wide.value = false;
+  paper.value?.scrollTo(0, 0);
+  void nextTick(() => {
+    list.value
+      ?.querySelector('[aria-current="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  });
+}
+defineExpose({ reveal });
 watch([tab, search, oldest], () => list.value?.scrollTo(0, 0));
 watch(
   () => current.value?.report_id,

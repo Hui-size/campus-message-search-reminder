@@ -252,7 +252,12 @@ function reviewAssistant(draft: TaskDraft) {
   assistantDraft.value = draft;
   openDraft(draft);
 }
-defineExpose({ reviewAssistant, load, newTask, showTask });
+const messageCenter = ref<InstanceType<typeof MessageCenter>>();
+function openSource(id: string) {
+  if (messageCenter.value) messageCenter.value.openSource(id);
+  else activeSource.value = id;
+}
+defineExpose({ reviewAssistant, load, newTask, showTask, openSource });
 let alive = true,
   serial = 0,
   loadAbort: AbortController | undefined,
@@ -671,6 +676,7 @@ async function save() {
       <el-button text @click="emit('tasks')">查看待办</el-button>
     </div>
     <MessageCenter
+      ref="messageCenter"
       v-if="tab === '消息中心'"
       :position="position"
       @remember="position = $event"

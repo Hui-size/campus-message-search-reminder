@@ -396,6 +396,7 @@ time i {
   gap: 14px;
 }
 .search-results button span:last-child {
+  flex-shrink: 0;
   color: var(--muted);
   font-size: 12px;
 }

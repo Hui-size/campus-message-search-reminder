@@ -200,7 +200,9 @@ try {
   await click("排序");
   await page.getByRole("menuitem", { name: "最晚截止" }).click();
   await page.keyboard.press("Control+k");
-  const command = page.getByPlaceholder("搜索页面、知识库、当前库待办");
+  const command = page.getByPlaceholder(
+    "搜索页面、知识库、当前库待办、会话和报告",
+  );
   await command.fill("答辩清单");
   await command.press("Enter");
   await page.getByText("待办详情").waitFor();
@@ -445,6 +447,53 @@ try {
   await deleteHistory("删除");
   await entry.waitFor({ state: "detached" });
   await page.getByText(/唐宁共发了 130 条/).waitFor();
+  async function workspaceSearch(term) {
+    await page
+      .locator(".el-overlay:visible")
+      .first()
+      .waitFor({ state: "hidden" });
+    await page.locator(".search-trigger").click();
+    await command.fill(term);
+    return page.locator(".el-dialog:visible .search-results button");
+  }
+  const current = page.getByLabel("当前会话", { exact: true });
+  await (await workspaceSearch("课程群")).filter({ hasText: "群聊" }).click();
+  await page.getByText("2 条消息", { exact: true }).waitFor();
+  assert.match(await current.locator("option:checked").innerText(), /课程群/);
+  await (await workspaceSearch("位置测试")).first().click();
+  await page.getByText("130 条消息", { exact: true }).waitFor();
+  assert.match(
+    await current.locator("option:checked").innerText(),
+    /阅读位置测试/,
+  );
+  await workspaceSearch("课程总结");
+  await command.press("Enter");
+  const heading = page.locator(".report-reader h1");
+  await heading.filter({ hasText: "课程总结" }).waitFor();
+  await command.waitFor({ state: "hidden" });
+  await click("新建报告");
+  await page.getByPlaceholder("输入报告主题").fill("文档报告");
+  await click("生成报告");
+  await heading.filter({ hasText: "文档报告" }).waitFor();
+  await page.getByPlaceholder("搜索报告或会话").fill("没有这份报告");
+  await heading.waitFor({ state: "hidden" });
+  await (await workspaceSearch("课程总结")).filter({ hasText: "报告" }).click();
+  await heading.waitFor();
+  assert.equal(await heading.innerText(), "课程总结");
+  await click("＋ 新建知识库");
+  await prompt.locator("input").fill("独立知识库");
+  await click("创建");
+  await page.getByText("创建第一个会话", { exact: true }).waitFor();
+  const other = await workspaceSearch("课程总结");
+  await page.getByText("没有匹配的结果", { exact: true }).waitFor();
+  assert.equal(await other.count(), 0);
+  await command.fill("阅读位置测试");
+  assert.equal(await other.count(), 0);
+  await command.fill("测试课程");
+  await other.filter({ hasText: "知识库" }).click();
+  await page.getByLabel("当前会话", { exact: true }).waitFor();
+  await (await workspaceSearch("课程总结")).first().click();
+  await heading.filter({ hasText: "课程总结" }).waitFor();
   assert.deepEqual(errors, []);
   console.log("Browser smoke OK");
 } finally {

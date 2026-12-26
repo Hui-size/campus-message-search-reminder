@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { api, type Model, notify } from "../api";
-import type { Reminder } from "../api/inbox";
+import {
+  displayTime,
+  sourceLabel,
+  type Reminder,
+  type Source,
+} from "../api/inbox";
 import { useSession } from "../stores/session";
 import Glyph from "./Glyph.vue";
 import { ClickOutside as vClickOutside } from "element-plus";
@@ -11,6 +16,8 @@ const props = defineProps<{
   busy: boolean;
   libraries: Model["KB"][];
   reminders: Reminder[];
+  groups: Source[];
+  reports: Model["Report"][];
   messageCount: number;
 }>();
 const emit = defineEmits<{
@@ -19,6 +26,8 @@ const emit = defineEmits<{
   create: [];
   remove: [string];
   task: [Reminder];
+  source: [string];
+  report: [string];
 }>();
 const icons = {
   消息中心: "mail",
@@ -49,8 +58,8 @@ const pending = computed(
   () => props.reminders.filter((t) => t.status === "pending").length,
 );
 const results = computed(() => {
-  const matches = (s: string) =>
-    s.toLowerCase().includes(query.value.trim().toLowerCase());
+  const term = query.value.trim().toLowerCase();
+  const matches = (s: string) => s.toLowerCase().includes(term);
   return [
     ...Object.entries(props.pages)
       .filter(([, label]) => session.kb && matches(label))
@@ -73,8 +82,29 @@ const results = computed(() => {
         type: "待办",
         go: () => emit("task", t),
       })),
+    ...props.groups
+      .filter((g) => g.kb_id === session.kb && matches(g.name))
+      .map((g) => ({
+        label: sourceLabel(g, props.groups),
+        type: g.kind === "group" ? "群聊" : "私聊",
+        go: () => emit("source", g.source_id),
+      })),
+    ...props.reports
+      .filter((r) => r.kb_id === session.kb && matches(r.topic))
+      .map((r) => ({
+        label: r.topic,
+        type: "报告 · " + displayTime(r.created_at),
+        go: () => emit("report", r.report_id),
+      })),
   ];
 });
+function openResult(index: number, event?: KeyboardEvent) {
+  if (event?.isComposing || !search.value) return;
+  const result = results.value[index];
+  if (!result) return;
+  search.value = false;
+  result.go();
+}
 function start() {
   if (props.busy) return;
   closeAccount();
@@ -226,23 +256,19 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
         ref="field"
         class="query"
         v-model="query"
-        placeholder="搜索页面、知识库、当前库待办"
-        @keydown.enter="
-          results[0]?.go();
-          search = false;
-        "
+        placeholder="搜索页面、知识库、当前库待办、会话和报告"
+        @keydown.enter.stop.prevent="openResult(0, $event)"
       />
       <div class="search-results">
         <button
           v-for="(r, i) in results"
           :key="i"
           class="plain"
-          @click="
-            r.go();
-            search = false;
-          "
+          @click="openResult(i)"
         >
-          <span class="cut">{{ r.label }}</span><span>{{ r.type }}</span>
+          <span class="cut" :title="r.label">{{ r.label }}</span><span>{{
+            r.type
+          }}</span>
         </button>
         <p v-if="!results.length">没有匹配的结果</p>
       </div></el-dialog

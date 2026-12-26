@@ -597,6 +597,16 @@ async function review() {
     if (serial === reviewSerial) reviewing.value = false;
   }
 }
+function openSource(id: string) {
+  if (source.value === id) return;
+  if (busy.value) {
+    ElMessage.info("正在处理会话，请稍后再试");
+    return;
+  }
+  source.value = id;
+  void run(changeSource);
+}
+defineExpose({ openSource });
 async function changeSource() {
   await nextTick();
   cancelReview();

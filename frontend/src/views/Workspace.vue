@@ -33,6 +33,7 @@ const session = useSession(),
 const groups = ref<Source[]>([]),
   group = ref<string[]>([""]);
 const selectedReport = ref("");
+const reportReader = ref<InstanceType<typeof Reports>>();
 const reportAnalysis = ref<Model["Analysis"]>();
 const reportSource = ref(""),
   reportStart = ref(""),
@@ -703,6 +704,21 @@ onBeforeUnmount(() => {
       :libraries="libraries"
       :busy="busy"
       :reminders="reminders"
+      :groups="groups"
+      :reports="reports"
+      @source="
+        (id) => {
+          inbox?.openSource(id);
+          navigate('消息中心');
+        }
+      "
+      @report="
+        (id) => {
+          reportReader?.reveal(id);
+          selectedReport = id;
+          navigate('报告');
+        }
+      "
       :message-count="messageCount"
       @navigate="navigate"
       @select="(k) => run(() => select(k))"
@@ -848,6 +864,7 @@ onBeforeUnmount(() => {
             @retry="run(history)"
           />
           <Reports
+            ref="reportReader"
             v-else-if="tab === '报告'"
             :key="session.kb"
             :groups="groups"
