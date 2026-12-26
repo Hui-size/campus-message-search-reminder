@@ -25,6 +25,12 @@
 3. 待办提取回退可见于建议理由和响应头 `X-Agent-Fallback: rules`，摘要在要点中说明，报告通过 warnings 提示。资料报告在向量或重排服务异常时尝试本地关键词检索，没有可引用资料时返回 NO_EVIDENCE。
 4. 这些措施适用于智能体运行阶段。真实模式启动仍需本地模型与 Milvus 就绪。鉴权、来源不可见和数据库错误不会被当作模型失败处理。普通问答接口沿用第三阶段的报错方式。
 
+### 重复通知处理
+
+- 同一发送人的相同文本只处理一次，重复通知不会产生重复建议或重复改期。
+- 重复改期通知的截止时间没有变化时，不覆盖原截止时间和首次改期时间，避免“12 月 28 日改到 12 月 28 日”的误报。
+- 回归：`test_agent_chat.py::test_duplicate_notifications_do_not_fake_another_reschedule`。
+
 ### 复验样例
 
 导入[课程群样例](../../tests/chat-demo.txt)，再加入一条自制消息。
@@ -42,6 +48,8 @@
 ```powershell
 backend/.venv/Scripts/python -B -m pytest backend/tests/test_agent_intelligence.py backend/tests/test_agent_chat.py backend/tests/test_agent_report.py -q -p no:cacheprovider
 ```
+
+在 `0a10e09` 基线上运行全量测试为 **181 passed**（含重复通知回归；已合并 PR #7/#8），另有 1 条 `httpx` 弃用警告。
 
 ---
 

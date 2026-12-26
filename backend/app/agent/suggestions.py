@@ -440,10 +440,15 @@ def suggest(rows, *, hints=None, cancelled=None):
     """rows 是已经授权的 ChatMessage 列表，只返回建议，不写库。"""
     tasks = []
     by_key = {}
+    seen = set()
 
     for row, body, hint in _clauses(rows, hints or {}):
         if not body or body.endswith(("？", "?")):
             continue
+        duplicate_key = (row.get("sender", ""), re.sub(r"\s+", "", body))
+        if duplicate_key in seen:
+            continue
+        seen.add(duplicate_key)
 
         sent = _parse_sent(row["sent_at"])
         assignee = _extract_assignee(body) or (hint.assignee if hint else "")
@@ -554,9 +559,10 @@ def suggest(rows, *, hints=None, cancelled=None):
             else:
                 task.conflict = False
                 if due is not None:
-                    task.old_due = task.due
-                    task.due = due
-                    task.update_sent = sent
+                    if task.due is None or task.due != due:
+                        task.old_due = task.due
+                        task.due = due
+                        task.update_sent = sent
                     task.invalid_time = False
                     task.has_vague_time = False
                     task.cleared_due = None
@@ -590,8 +596,9 @@ def suggest(rows, *, hints=None, cancelled=None):
                 task.conflict = True
                 task.due = None
             elif due is not None and not task.conflict:
-                task.due = due
-                task.update_sent = sent
+                if task.due is None or task.due != due:
+                    task.due = due
+                    task.update_sent = sent
                 task.invalid_time = False
             if location and not task.location:
                 task.location = location

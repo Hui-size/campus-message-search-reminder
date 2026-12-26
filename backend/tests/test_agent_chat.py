@@ -338,6 +338,53 @@ def test_cross_batch_sorts_by_sent_at_before_seq():
     assert out[0]["evidence_ids"] == ["msg-earlier", "msg-later"]
 
 
+def test_duplicate_notifications_do_not_fake_another_reschedule():
+    rows = [
+        row(
+            1,
+            "msg-1",
+            "张老师",
+            "2026-12-21T10:00:00+08:00",
+            "蓝组请在本周五 17:00 前提交项目报告。",
+        ),
+        row(
+            2,
+            "msg-2",
+            "张老师",
+            "2026-12-22T09:00:00+08:00",
+            "蓝组报告改到 12 月 28 日 18:00 截止。",
+        ),
+        row(
+            3,
+            "msg-3",
+            "张老师",
+            "2026-12-22T09:01:00+08:00",
+            "蓝组报告改到 12 月 28 日 18:00 截止。",
+        ),
+        row(
+            4,
+            "msg-4",
+            "张老师",
+            "2026-12-22T09:02:00+08:00",
+            "蓝组请在本周五 17:00 前提交项目报告。",
+        ),
+        row(
+            5,
+            "msg-5",
+            "张老师",
+            "2026-12-23T09:00:00+08:00",
+            "蓝组请将报告截止时间改为 12 月 28 日 18:00。",
+        ),
+    ]
+    out = suggest(rows)
+    assert len(out) == 1
+    assert out[0]["due_at"] == "2026-12-28T18:00:00+08:00"
+    assert out[0]["evidence_ids"] == ["msg-1", "msg-2", "msg-5"]
+    assert "原通知为 12 月 25 日" in out[0]["reason"]
+    assert "前一次截止为 12 月 28 日" not in out[0]["reason"]
+    assert "12 月 23 日的通知改期至" not in out[0]["reason"]
+
+
 def test_cancelled_task_is_not_suggested():
     rows = COURSE_GROUP_ROWS + [
         row(
