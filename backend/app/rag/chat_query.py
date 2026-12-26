@@ -4,12 +4,13 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.contracts import ContractError
 from app.core.timefmt import BEIJING
 
 from .chat import bounds, question_scopes
+from .chat_context import resolve_names
 from .chat_dates import Window, extract_window, normalize, number
 
 
@@ -19,6 +20,7 @@ class Lookup:
     senders: tuple[str, ...] = ()
     kind: str = ""
     keyword: str = ""
+    conceptual: bool = False
     limit: int = 10
     ordinal: int = 0
     ascending: bool = False
@@ -82,6 +84,31 @@ def identify(text, names):
 def parse_one(question, names, now, prior):
     raw = normalize(question)
     lookup = Lookup()
+    try:
+        raw = resolve_names(raw, names)
+    except ValueError as exc:
+        lookup.error = str(exc)
+        return lookup
+    if not QUOTE.search(raw) and re.search("那年|那一年|那段时间|那个月|那天", raw):
+        if not prior or not prior.window:
+            lookup.error = "请说明具体年份或日期范围。"
+            return lookup
+        start = prior.window.start
+        last = prior.window.end - timedelta(microseconds=1)
+        hint = re.search("那一年|那年|那段时间|那个月|那天", raw)[0]
+        if hint != "那段时间":
+            fmt = {
+                "那年": "%Y年",
+                "那一年": "%Y年",
+                "那个月": "%Y年%m月",
+                "那天": "%Y年%m月%d日",
+            }[hint]
+            if start.strftime(fmt) != last.strftime(fmt):
+                lookup.error = "前面提到了多个时段，请说明具体日期。"
+                return lookup
+            raw = "那" + raw.replace(hint, start.strftime(fmt), 1)
+        else:
+            raw = "那" + raw.replace(hint, "", 1)
     quoted = QUOTE.search(raw)
     text = raw
     if quoted:
@@ -136,6 +163,7 @@ def parse_one(question, names, now, prior):
         text,
     )
     if not lookup.keyword and keyword and not fact and not TASKS.search(text):
+        lookup.conceptual = keyword[0].startswith(("关于", "有关"))
         lookup.keyword = keyword[1].strip("的过了，,吗呢呀")
     if lookup.keyword in {"什么", "哪些", "啥", "些什么"}:
         lookup.keyword = ""
@@ -264,6 +292,7 @@ def parse_one(question, names, now, prior):
         lookup.average = prior.average
         lookup.ordinal = prior.ordinal
         lookup.keyword = prior.keyword
+        lookup.conceptual = prior.conceptual
     if (
         lookup.follow
         and not lookup.keyword
@@ -271,6 +300,7 @@ def parse_one(question, names, now, prior):
         and lookup.kind in {"count", "people", "ranking", "first", "last"}
     ):
         lookup.keyword = prior.keyword
+        lookup.conceptual = prior.conceptual
     if lookup.kind == "keyword" and COUNT.search(raw):
         lookup.kind = "count"
     if lookup.kind == "keyword" and order:

@@ -189,7 +189,7 @@ def clock_range(tail, day):
     return a, a + unit, end
 
 
-def extract_window(text, now, previous=None):
+def extract_window(text, now, previous=None, *, sent_time=False):
     """Return residual text and a window. Avoid turning a due date into a send date."""
     today = now.astimezone(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0)
     text = re.sub(r"(?<=[点时])零(?=[一二三四五六七八九]分)", "", text)
@@ -247,15 +247,16 @@ def extract_window(text, now, previous=None):
         raise ValueError("日期无效，请检查年月日。") from None
     if start >= stop:
         raise ValueError("结束日期早于开始日期，请核对时间范围。")
-    if DEADLINE.match(text[end:]) or re.search(
-        r"截止(?:到|日期是|时间为)?$|改到$|延期至$", text[:pos]
+    if not sent_time and (
+        DEADLINE.match(text[end:])
+        or re.search(r"截止(?:到|日期是|时间为)?$|改到$|延期至$", text[:pos])
     ):
         return text, None
     clock = clock_range(text[end:], start) if stop - start == DAY else None
     if clock:
         start, stop, offset = clock
         end += offset
-        if DEADLINE.match(text[end:]):
+        if not sent_time and DEADLINE.match(text[end:]):
             return text, None
         if start >= stop:
             raise ValueError("请核对时间范围。")

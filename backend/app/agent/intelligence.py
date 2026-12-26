@@ -42,6 +42,20 @@ class Result:
     warning: str = ""
 
 
+def _without_ref_labels(text, refs, replacement=""):
+    """Remove only explicit labels for actual structured references."""
+
+    def clean(match):
+        numbers = {int(n) for n in re.findall(r"\d+", match[1])}
+        return replacement if numbers <= set(refs) else match[0]
+
+    return re.sub(
+        r"(?:记录|引用|来源|原文)(\d{1,5}(?:(?:和|与|、|,)\d{1,5})*)(?=确认|说明|显示|指出|[。；，,.]|$)",
+        clean,
+        text,
+    )
+
+
 def _validate(raw, records, purpose):
     raw = raw.strip()
     if raw.startswith("```") and raw.endswith("```"):
@@ -57,21 +71,32 @@ def _validate(raw, records, purpose):
             continue
         # A model may combine the original action with a later update's
         # location. Only use literal fields from this row. Rules link updates.
-        hints[task.ref] = task.model_copy(update={
-            k: v if v in text else ""
-            for k, v in (("assignee", task.assignee), ("location", task.location))
-        })
+        hints[task.ref] = task.model_copy(
+            update={
+                k: v if v in text else ""
+                for k, v in (("assignee", task.assignee), ("location", task.location))
+            }
+        )
     points = []
     for point in reading.points:
         if not all(i in texts for i in point.refs):
             continue
         cited = "\n".join(texts[i] for i in point.refs)
         # Never let generated prose set status, add links or invent dates/numbers.
-        if re.search(r"[\r\n<>\[\]\x00]|https?://|已(?:确认|设置|创建|完成|取消)提醒", point.text):
+        if re.search(
+            r"[\r\n<>\[\]\x00]|https?://|已(?:确认|设置|创建|完成|取消)提醒", point.text
+        ):
             continue
-        if any(token not in cited for token in re.findall(r"\d+(?:[:：./-]\d+)*", point.text)):
+        if (re.search(r"已(?:经)?(?:向|将|把|在)?[^，。]{0,12}(?:发布|发送|提交|交付|上传|完成)|(?:发布|发送|提交|交付|上传)了",point.text)
+            and re.search(r"准备|打算|我现在|等会|稍后|计划|将要",cited)
+            and not re.search(r"已经|已交|已发|已上传|已提交|已完成|发了|交了|收到",cited)):
             continue
-        if not any(point.text[i:i+2] in cited for i in range(len(point.text)-1)):
+        checked = _without_ref_labels(point.text, point.refs)
+        if any(
+            token not in cited for token in re.findall(r"\d+(?:[:：./-]\d+)*", checked)
+        ):
+            continue
+        if not any(point.text[i : i + 2] in cited for i in range(len(point.text) - 1)):
             continue
         points.append(point.text + "".join(f"[{i}]" for i in dict.fromkeys(point.refs)))
     if purpose != "待办" and not points:
@@ -101,13 +126,14 @@ async def read(provider, rows, purpose, topic=""):
         '"location":"图书馆"}],"points":[{"text":"蓝组需要领取教材","refs":[1]}]}。'
         "只识别仍有效的明确任务，每条原始通知最多一项，略过问句、闲聊、已取消及重复任务。"
         "核对、检查、整理、修改、确认、汇总、保留等明确要求即使没有截止时间也应提取。"
-        "略过已完成的反馈和否定要求，保留原通知的记录编号。"
+        "归纳时区分计划、承诺与完成回执，不能将我现在发、准备交等意向写成已完成。略过已完成的反馈和否定要求，保留原通知的记录编号。"
         "ref取含动词的原始任务编号，不取改期通知编号。action必须是该条原文连续的动宾短语，"
         "assignee和location也必须逐字来自同条原文，不明确填空字符串。"
         "不可推算时间或称已创建提醒。没有任务则tasks为空数组。"
         + ("只提取待办，points填空数组。" if purpose == "待办" else
            "points给出1至3条中文概括，每条附真实记录编号。区分原通知和变更，"
-           "明确改期以最新通知为准，只有未说明变更的矛盾才算冲突。不要自行换算日期。报告需围绕主题归纳进展和待核实事项。")
+           "明确改期以最新通知为准，对比时分清各组。不要自行换算日期。报告围绕主题，先答核心事实。"
+           "引用编号只写在refs，正文不要写记录编号。不得把我们、我推断为特定小组或个人。")
         + data
     )
     try:

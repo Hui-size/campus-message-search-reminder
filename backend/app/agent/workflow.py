@@ -17,8 +17,8 @@ from app.contracts import (
 from app.core.timefmt import parse_time
 from app.rag.qa import local_evidence
 
-from . import analysis, intelligence, reports
-from .report_digest import digest
+from . import analysis, intelligence, report_scope, reports, topic_report
+from .report_digest import digest, open_tasks
 from .suggestions import suggest
 from .tools.search import search
 
@@ -93,7 +93,9 @@ class AgentService:
                     normalized[key] = value.isoformat()
             normalized["evidence_ids"] = evidence_ids
             result.append(normalized)
-        return sorted(result, key=lambda item: (item.get("due_at") or "", item.get("title") or ""))
+        return sorted(
+            result, key=lambda item: (item.get("due_at") or "", item.get("title") or "")
+        )
 
     @staticmethod
     def _same_moment(first, second):
@@ -101,7 +103,14 @@ class AgentService:
         right = parse_time(second)
         return left is not None and right is not None and left == right
 
-    def _pending(self, rows: list[ChatMessage], confirmed: list[dict], hints=None) -> list[dict]:
+    def _pending(
+        self,
+        rows: list[ChatMessage],
+        confirmed: list[dict],
+        hints=None,
+        *,
+        excluded=None,
+    ) -> list[dict]:
         result = []
         cancelled = []
         for suggestion in suggest(rows, hints=hints, cancelled=cancelled):
@@ -144,22 +153,38 @@ class AgentService:
             if not matched:
                 result.append(suggestion)
         for chain in cancelled:
+            if excluded is not None:
+                excluded.update(chain)
             for item in confirmed:
-                if item.get("status") == "pending" and set(chain).intersection(item["evidence_ids"]):
-                    result.append(dict(
-                        title=item["title"], assignee=item.get("assignee", ""),
-                        location=item.get("location", ""), due_at=None,
-                        evidence_ids=list(dict.fromkeys(chain)),
-                        reason="收到取消通知，已确认待办仍保留，请核对后手动取消。",
-                    ))
+                if item.get("status") == "pending" and set(chain).intersection(
+                    item["evidence_ids"]
+                ):
+                    result.append(
+                        dict(
+                            title=item["title"],
+                            assignee=item.get("assignee", ""),
+                            location=item.get("location", ""),
+                            due_at=None,
+                            evidence_ids=list(dict.fromkeys(chain)),
+                            reason="收到取消通知，已确认待办仍保留，请核对后手动取消。",
+                        )
+                    )
         return result
 
-    def _chat_sources(self, scope: Scope, filters: ChatFilters, rows: list[dict]) -> list[dict]:
+    def _chat_sources(
+        self, scope: Scope, filters: ChatFilters, rows: list[dict], *, chunks=None
+    ) -> list[dict]:
         if self.reader is None:
             raise ContractError("INDEX_UNAVAILABLE", "未配置聊天读取")
         first = {}
+        allowed = {row["msg_id"]: row["body"] for row in rows}
         for _chunk, cite in self.reader.candidates(scope, filters):
-            first.setdefault(cite["msg_id"], cite)
+            mid = cite["msg_id"]
+            if mid not in allowed or cite["excerpt"] not in allowed[mid]:
+                continue
+            first.setdefault(mid, cite)
+            if chunks is not None:
+                chunks.setdefault(mid, []).append(cite)
         sources = []
         for row in rows:
             cite = first.get(row["msg_id"])
@@ -187,7 +212,9 @@ class AgentService:
         )
 
     async def collect(self, scope: Scope, query: str, web_query: str) -> Evidence:
-        evidence = local_evidence(await asyncio.to_thread(self.rag.retrieve, scope, query))
+        evidence = local_evidence(
+            await asyncio.to_thread(self.rag.retrieve, scope, query)
+        )
         evidence["sources"].append(search(web_query, len(evidence["sources"]) + 1))
         return evidence
 
@@ -213,14 +240,29 @@ class AgentService:
             rows = self.reader.select(scope, filters)
             if not rows:
                 raise ContractError("NO_EVIDENCE", "时间范围内无聊天消息")
-            sources = self._chat_sources(scope, filters, rows)
+            chunks = {}
+            sources = self._chat_sources(scope, filters, rows, chunks=chunks)
             if len(sources) != len(rows):
                 raise ContractError("NO_EVIDENCE", "原消息已变化，请重新生成报告")
+            plan = await report_scope.plan_report(
+                self.provider, topic, rows, sources[0]["source"]
+            )
+            rows = plan.rows
+            sources = [
+                dict(chunks[r["msg_id"]][0], ref=i) for i, r in enumerate(rows, 1)
+            ]
+            if plan.kind != "overview" or plan.note:
+                return await topic_report.generate(self, scope, topic, plan, chunks)
             reading = await intelligence.read(self.provider, rows, "聊天报告", topic)
             confirmed = self._confirmed(scope, rows)
-            pending = self._pending(rows, confirmed, reading.hints)
+            excluded = set()
+            pending = self._pending(rows, confirmed, reading.hints, excluded=excluded)
             if len(rows) > 100 or reading.warning == intelligence.LIMIT:
-                return digest(topic, sources, rows, confirmed, pending)
+                draft = digest(
+                    topic, sources, rows, confirmed, pending, excluded=excluded
+                )
+                return await topic_report.enrich(self.provider, topic, draft)
+            pending, _, _ = open_tasks(rows, pending)
             markdown = self._model_call(
                 "报告生成",
                 render,

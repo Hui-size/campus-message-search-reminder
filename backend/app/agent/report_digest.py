@@ -72,7 +72,72 @@ def confirmed_line(item, refs):
     )
 
 
-def digest(topic, sources, rows, confirmed, pending):
+def open_tasks(rows, pending):
+    bodies = {r["msg_id"]: r["body"] for r in rows}
+    tasks = []
+    resolved = set()
+    updates = [
+        row
+        for row in rows
+        if PROGRESS.search(row["body"]) and not QUESTION.search(row["body"])
+    ]
+    position = {r["msg_id"]: i for i, r in enumerate(rows)}
+    by_owner = Counter(
+        item.get("assignee") for item in pending if re.search("交|上传", item["title"])
+    )
+    for item in pending:
+        if not actionable(item, bodies):
+            continue
+        # Do not attach a later, unrelated venue to an earlier submission.
+        # Progress is a quote, never an automatic change to the user's tasks.
+        task_ids = item["evidence_ids"]
+        progress = [
+            mid
+            for mid in task_ids
+            if PROGRESS.search(bodies.get(mid, ""))
+            and not QUESTION.search(bodies[mid])
+            and not re.search("请|仍需|还需|务必|重新|但|不合格", bodies[mid])
+        ]
+        owner = item.get("assignee")
+        if owner and by_owner[owner] == 1 and re.search("交|上传", item["title"]):
+            first = rows[position[task_ids[0]]]
+            for update in updates:
+                body = update["body"]
+                elapsed = datetime.fromisoformat(
+                    update["sent_at"]
+                ) - datetime.fromisoformat(first["sent_at"])
+                if (
+                    update["sender"] == first["sender"]
+                    and not re.search("请|重新|仍需|还需|但|不合格", body)
+                    and timedelta() < elapsed <= timedelta(days=7)
+                    and re.search(
+                        re.escape(owner)
+                        + r"(?:的)?(?:报告|作业|材料|文件)?(?:已|刚)(?:经)?(?:交|提交|上传)",
+                        body,
+                    )
+                    and all(
+                        token in item["title"]
+                        for token in re.findall("报告|作业|材料|文件", body)
+                    )
+                ):
+                    progress.append(update["msg_id"])
+        if progress and not re.search("冲突|取消|失效|无效", item["reason"]):
+            last = max(position[mid] for mid in progress)
+            if not any(
+                position[mid] > last
+                and (
+                    REQUEST.search(bodies[mid])
+                    or re.search("改到|推迟|延期", bodies[mid])
+                )
+                for mid in task_ids
+            ):
+                resolved.add(rows[last]["msg_id"])
+                continue
+        tasks.append(item)
+    return tasks, updates, resolved
+
+
+def digest(topic, sources, rows, confirmed, pending, *, excluded=()):
     by_id = {s["msg_id"]: s for s in sources}
     bodies = {row["msg_id"]: row["body"] for row in rows}
     selected = {}
@@ -154,67 +219,9 @@ def digest(topic, sources, rows, confirmed, pending):
         lines.extend(["", "## 已确认事项", ""])
         for item in confirmed:
             lines.append(confirmed_line(item, cite(item["evidence_ids"])))
-    tasks = []
-    resolved = set()
-    updates = [
-        row
-        for row in rows
-        if PROGRESS.search(row["body"]) and not QUESTION.search(row["body"])
-    ]
-    position = {r["msg_id"]: i for i, r in enumerate(rows)}
-    by_owner = Counter(
-        item.get("assignee") for item in pending if re.search("交|上传", item["title"])
-    )
-    for item in pending:
-        if not actionable(item, bodies):
-            continue
-        # Do not attach a later, unrelated venue to an earlier submission.
-        # Progress is a quote, never an automatic change to the user's tasks.
-        task_ids = item["evidence_ids"]
-        progress = [
-            mid
-            for mid in task_ids
-            if PROGRESS.search(bodies.get(mid, ""))
-            and not QUESTION.search(bodies[mid])
-            and not re.search("请|仍需|还需|务必|重新|但|不合格", bodies[mid])
-        ]
-        owner = item.get("assignee")
-        if owner and by_owner[owner] == 1 and re.search("交|上传", item["title"]):
-            first = rows[position[task_ids[0]]]
-            for update in updates:
-                body = update["body"]
-                elapsed = datetime.fromisoformat(
-                    update["sent_at"]
-                ) - datetime.fromisoformat(first["sent_at"])
-                if (
-                    update["sender"] == first["sender"]
-                    and not re.search("请|重新|仍需|还需|但|不合格", body)
-                    and timedelta() < elapsed <= timedelta(days=7)
-                    and re.search(
-                        re.escape(owner)
-                        + r"(?:的)?(?:报告|作业|材料|文件)?(?:已|刚)(?:经)?(?:交|提交|上传)",
-                        body,
-                    )
-                    and all(
-                        token in item["title"]
-                        for token in re.findall("报告|作业|材料|文件", body)
-                    )
-                ):
-                    progress.append(update["msg_id"])
-        if progress and not re.search("冲突|取消|失效|无效", item["reason"]):
-            last = max(position[mid] for mid in progress)
-            if not any(
-                position[mid] > last
-                and (
-                    REQUEST.search(bodies[mid])
-                    or re.search("改到|推迟|延期", bodies[mid])
-                )
-                for mid in task_ids
-            ):
-                resolved.add(rows[last]["msg_id"])
-                continue
-        tasks.append(item)
+    tasks, updates, resolved = open_tasks(rows, pending)
     known = {mid for item in [*confirmed, *pending] for mid in item["evidence_ids"]}
+    known.update(excluded)
     requests = [
         r
         for r in rows

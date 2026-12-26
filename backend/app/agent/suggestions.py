@@ -553,6 +553,10 @@ def suggest(rows, *, hints=None, cancelled=None):
                     by_key[(assignee, topic)] = task
             else:
                 task.conflict = False
+                # A free-text title can contain the obsolete date and venue.
+                if due is not None and re.search(r"\d+[年月日号点时:]|今天|明天|后天|[周星期][一二三四五六日天]",task.title):
+                    task.title = _title(body)
+                    task.location = location
                 if due is not None:
                     task.old_due = task.due
                     task.due = due

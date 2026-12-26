@@ -17,6 +17,8 @@ from app.contracts import (
 from app.core.timefmt import format_beijing
 
 from .chat import ChatPool, question_scopes, relevant, warnings_for
+from .chat_context import EVENT, event_period, follow_topic, related, search_query
+from .chat_dates import normalize
 from .chat_query import Lookup, clarify, interpret, narrow
 from .indexing import MockIndex
 from .retrieval.mock import rank
@@ -78,12 +80,14 @@ def message_lookup(reader, scope, filters, lookup, period):
             return "当前范围有多位老师，请在问题里写明老师姓名。", []
         wanted = teachers or wanted
     messages = {}
+    terms = (lookup.keyword.casefold(),)
+    if lookup.conceptual:
+        terms += related(lookup.keyword)
     for cite in citations:
         if wanted and cite["sender"] not in wanted:
             continue
-        if (
-            lookup.keyword
-            and lookup.keyword.casefold() not in cite["excerpt"].casefold()
+        if lookup.keyword and not any(
+            term in cite["excerpt"].casefold() for term in terms
         ):
             continue
         messages.setdefault(cite["msg_id"], cite)
@@ -98,7 +102,11 @@ def message_lookup(reader, scope, filters, lookup, period):
     kind, limit = lookup.kind, lookup.limit
     sender = next(iter(wanted)) if len(wanted) == 1 else ""
     if lookup.keyword:
-        prefix += f"包含“{lookup.keyword}”的消息中，"
+        prefix += (
+            f"与“{lookup.keyword}”相关的消息中，"
+            if len(terms) > 1
+            else f"包含“{lookup.keyword}”的消息中，"
+        )
     if sender:
         heading = f"{prefix}当前范围内{sender}共发了 {len(rows)} 条消息"
     else:
@@ -275,7 +283,27 @@ async def prepare_answer(
                 for part in question_scopes(filters)
                 for row in await asyncio.to_thread(reader.select, scope, part)
             }
+        note = ""
+        error = ""
+        if not filters.get("include_attachments") and EVENT.search(normalize(question)):
+
+            def scoped_period():
+                return event_period(
+                    question,
+                    (
+                        row
+                        for part in question_scopes(filters)
+                        for row in reader.select(scope, part)
+                    ),
+                )
+
+            try:
+                question, note = await asyncio.to_thread(scoped_period)
+            except ValueError as exc:
+                error = str(exc)
         lookup = interpret(question, recent, names)
+        if error:
+            lookup.error = error
         filters = narrow(filters, lookup)
         if not filters.get("include_attachments"):
             await clarify(workspace.agent.provider, question, lookup)
@@ -301,6 +329,9 @@ async def prepare_answer(
                 if reading.points:
                     text += "\n依据以上摘录归纳：\n" + "\n".join(reading.points)
 
+            if note:
+                text = note + "\n" + text
+
             async def overview_stream():
                 yield text
 
@@ -325,7 +356,11 @@ async def prepare_answer(
 
         return evidence, tool_stream()
 
+    if filters and not filters.get("include_attachments"):
+        question = follow_topic(question, recent)
     query = await workspace.rag.rewrite(question, recent)
+    if filters and not filters.get("include_attachments"):
+        query = search_query(query)
     if mode == "hybrid":
         evidence = await workspace.agent.collect(scope, query, question)
     else:
@@ -395,6 +430,12 @@ class RagService(MockIndex):
             yield "知识库中没有找到足够相关的资料。"
             return
         if all(s["type"] == "chat" for s in evidence["sources"]):
+            if re.search("最后|最终|改到|改为|最新|后来|现在|改期", question):
+                from .chat_context import latest_change
+
+                change = latest_change(evidence["sources"], "excerpt")
+                if change:
+                    yield f"最新明确变更 [{change['ref']}] {change['excerpt']}\n"
             yield "按发送时间整理的原消息（北京时间）\n"
             for item in evidence["sources"]:
                 sent_at = format_beijing(item["sent_at"])
