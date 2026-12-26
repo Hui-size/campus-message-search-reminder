@@ -136,7 +136,10 @@ export async function download(id: string, signal?: AbortSignal) {
   });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(result.data);
-  a.download = "report-" + id + ".md";
+  const name = /filename\*=UTF-8''([^;]+)/i.exec(
+    result.headers["content-disposition"] ?? "",
+  );
+  a.download = name ? decodeURIComponent(name[1]) : "报告.md";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

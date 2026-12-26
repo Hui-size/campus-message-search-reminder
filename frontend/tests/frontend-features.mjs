@@ -519,7 +519,7 @@ try {
   const downloadPromise = page.waitForEvent("download");
   await report.getByRole("button", { name: "下载 Markdown" }).click();
   const download = await downloadPromise;
-  assert.match(download.suggestedFilename(), /\.md$/);
+  assert.equal(download.suggestedFilename(), "报名答辩.md");
   assert.equal(await download.failure(), null);
   assert.equal(readFileSync(await download.path(), "utf8"), rawReport);
   await capture(page, {

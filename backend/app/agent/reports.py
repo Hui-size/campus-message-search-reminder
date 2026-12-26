@@ -2,7 +2,8 @@
 
 from app.core.timefmt import format_beijing
 
-_STATUS = {"pending": "待处理", "completed": "已完成", "cancelled": "已取消"}
+from .report_digest import confirmed_line, digest
+from .suggestions import suggest
 
 
 def _source_label(item):
@@ -37,9 +38,7 @@ def _due(value):
 
 def _render_chat(topic, sources, rows, confirmed, pending):
     refs = {
-        item["msg_id"]: item["ref"]
-        for item in sources
-        if item.get("type") == "chat"
+        item["msg_id"]: item["ref"] for item in sources if item.get("type") == "chat"
     }
     lines = [f"# {topic}", ""]
     if rows:
@@ -53,13 +52,7 @@ def _render_chat(topic, sources, rows, confirmed, pending):
     if confirmed:
         for item in confirmed:
             refs_text = _refs(item.get("evidence_ids", []), refs)
-            status = _STATUS.get(item.get("status"), item.get("status", "已确认"))
-            lines.append(
-                f"- {item.get('title', '未命名事项')}（负责人："
-                f"{item.get('assignee') or '未明确'}；地点："
-                f"{item.get('location') or '未明确'}；截止："
-                f"{_due(item.get('due_at'))}；状态：{status}）{refs_text}"
-            )
+            lines.append(confirmed_line(item, refs_text))
     else:
         lines.append("本时间段未识别到已确认事项。")
 
@@ -91,3 +84,20 @@ def render(topic, sources, rows=None, confirmed=None, pending=None):
             pending or [],
         )
     return _render_sources(topic, sources)
+
+
+def readable_report(record):
+    """Upgrade only reproducible legacy snapshots, without rewriting stored history."""
+    sources = record["sources"]
+    if len(sources) <= 100 or "本时间段未识别到已确认事项。" not in record.get(
+        "markdown", ""
+    ):
+        return record
+    if not all(s["type"] == "chat" for s in sources):
+        return record
+
+    rows = [dict(s, body=s["excerpt"]) for s in sources]
+    pending = suggest(rows)
+    if _render_chat(record["topic"], sources, rows, [], pending) != record["markdown"]:
+        return record
+    return {**record, **digest(record["topic"], sources, rows, [], pending)}

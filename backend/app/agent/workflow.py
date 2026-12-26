@@ -18,6 +18,7 @@ from app.core.timefmt import parse_time
 from app.rag.qa import local_evidence
 
 from . import analysis, intelligence, reports
+from .report_digest import digest
 from .suggestions import suggest
 from .tools.search import search
 
@@ -218,6 +219,8 @@ class AgentService:
             reading = await intelligence.read(self.provider, rows, "聊天报告", topic)
             confirmed = self._confirmed(scope, rows)
             pending = self._pending(rows, confirmed, reading.hints)
+            if len(rows) > 100 or reading.warning == intelligence.LIMIT:
+                return digest(topic, sources, rows, confirmed, pending)
             markdown = self._model_call(
                 "报告生成",
                 render,

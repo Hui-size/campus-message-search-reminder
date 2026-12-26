@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import AwareDatetime
 
+from app.agent.report_digest import download_headers
 from app.api.media import preview
 from app.api.source_actions import register_source_actions
 from app.api.chat_import import ChatImport, chat_form
@@ -328,12 +329,11 @@ def create_router(
 
     @router.get("/reports/{report_id}/download")
     async def download(report_id: UUID, w=protected):
+        report = w.get_report(str(report_id))
         return Response(
-            w.download_report(str(report_id)),
+            w.agent.export_markdown(report["markdown"]),
             media_type="text/markdown",
-            headers={
-                "Content-Disposition": f'attachment; filename="report-{report_id}.md"'
-            },
+            headers=download_headers(report["topic"]),
         )
 
     # ----------------------------------------------------------- chat inbox

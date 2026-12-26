@@ -17,8 +17,7 @@ TWO_TASKS = (
     "2026-12-21 10:10 | 李老师 | 红组请在 12 月 26 日 12:00 前报名答辩。"
 )
 CHAT = (
-    "2026-12-21 09:00 | 小林 | 早上好！\n"
-    "2026-12-21 09:01 | 小许 | 早，今天阳光真好。"
+    "2026-12-21 09:00 | 小林 | 早上好！\n2026-12-21 09:01 | 小许 | 早，今天阳光真好。"
 )
 OLD_TASK = "2026-12-21 10:00 | 张老师 | 蓝组请在本周五 17:00 前提交项目报告。"
 NEW_RESCHEDULE = "2026-12-22 09:00 | 张老师 | 蓝组报告改到 12 月 28 日 18:00 截止。"
@@ -275,3 +274,92 @@ def test_model_timeout_is_explicit_error_and_creates_no_tasks(monkeypatch):
     assert report.status_code == 503, report.text
     assert report.json()["code"] == "MODEL_UNAVAILABLE"
     assert client.get("reports", params={"kb_id": kb}).json()["data"] == []
+
+
+def test_long_report_summarizes_chatter_keeps_requests_and_topic_filename():
+    from urllib.parse import unquote
+
+    client, kb = client_and_kb()
+    text = "\n".join(
+        [
+            f"2026-12-20 {i // 60:02d}:{i % 60:02d} | 小林 | 修改版放到共享目录，不用打印。"
+            for i in range(101)
+        ]
+        + [
+            "2026-12-21 09:00 | 小许 | 我捡到一个文件夹，里面有社团报名的资料。",
+            "2026-12-21 09:01 | 老师 | 请蓝组在明天 16:00 前提交实验报告。",
+            "2026-12-21 09:02 | 老师 | 请红组于1月8日前上传修订版。",
+        ]
+    )
+    source, _ = import_chat(client, kb, text)
+    topic = "学年总结 / 软件工程.md"
+    report = client.post(
+        "reports",
+        json={"kb_id": kb, "source_id": source, "mode": "local", "topic": topic},
+    ).json()["data"]
+    md = report["markdown"]
+    assert "共 104 条消息" in md and "## 主要讨论" in md
+    pending = md.split("## 待核实事项")[1].split("## 参考来源")[0]
+    assert "蓝组" in pending and "16:00" in pending and "红组" in pending
+    assert "共享目录" not in pending and "捡到" not in pending
+    assert "未明确" not in md and 0 < len(report["sources"]) < 12
+    assert all(
+        s["ref"] == i and f"[{i}]" in md.split("## 参考来源")[0]
+        for i, s in enumerate(report["sources"], 1)
+    )
+    response = client.get(f"reports/{report['report_id']}/download")
+    assert response.text == md
+    assert unquote(response.headers["content-disposition"]).endswith(
+        "学年总结 _ 软件工程.md"
+    )
+    assert client.get("reminders", params={"kb_id": kb}).json()["data"] == []
+
+
+def test_md_names_safe_and_single_extension():
+    from urllib.parse import unquote
+    from app.agent.report_digest import download_headers
+
+    for topic, expected in [
+        ("六千条消息一年总结", "六千条消息一年总结.md"),
+        ("abc.MD.md", "abc.md"),
+        ("CON", "_CON.md"),
+        ("..", "报告.md"),
+        ("一:二?\n", "一_二__.md"),
+    ]:
+        header = download_headers(topic)["Content-Disposition"]
+        assert unquote(header.split("UTF-8''")[1]) == expected
+
+
+def test_long_report_handles_feedback_without_mutating_legacy_or_confirmed():
+    from app.agent.report_digest import digest
+    from app.agent.reports import readable_report, render
+    from app.agent.suggestions import suggest
+
+    rows = [
+        dict(
+            msg_id=str(i),
+            sender="张老师",
+            sent_at=f"2026-12-01T{i // 60:02d}:{i % 60:02d}:00+08:00",
+            body="收到",
+        )
+        for i in range(103)
+    ]
+    rows[0]["body"] = "蓝组请在明天15:00前提交作业。"
+    rows[1]["body"] = "收到，蓝组已交。"
+    rows[2]["body"] = "红组请在明天16:00前提交报告。"
+    sources = [
+        dict(type="chat", source="测试群", ref=i + 1, excerpt=r["body"], **r)
+        for i, r in enumerate(rows)
+    ]
+    pending = suggest(rows)
+    md = render("学期总结", sources, rows, [], pending)
+    record = dict(sources=sources, topic="学期总结", markdown=md)
+    compact = readable_report(record)
+    assert record["markdown"] == md and "进展反馈" in compact["markdown"]
+    items = compact["markdown"].split("## 待核实事项")[1].split("## 参考来源")[0]
+    assert "红组" in items and "蓝组" not in items
+    confirmed = [dict(pending[-1], status="completed")]
+    assert "状态：已完成" in digest("总结", sources, rows, confirmed, [])["markdown"]
+    assert (
+        readable_report(dict(record, markdown=md + "备注"))["markdown"] == md + "备注"
+    )

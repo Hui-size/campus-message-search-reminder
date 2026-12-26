@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, Form, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from jsonschema import Draft202012Validator, FormatChecker
 
+from app.agent.report_digest import download_headers
+from app.agent.reports import readable_report
 from app.contracts import ContractError
 from app.core.config import SPEC, now, uid
 from app.db.memory import require
@@ -289,7 +291,7 @@ def visible_record(w, record):
             "sources": [],
             "warnings": ["SOURCE_DELETED"],
         }
-    return record
+    return readable_report(record) if "markdown" in record else record
 
 
 def event(name, data):
@@ -446,13 +448,10 @@ async def report(report_id: UUID, w=auth):
 @router.get("/reports/{report_id}/download")
 async def download(report_id: UUID, w=auth):
     require(str(report_id) in w.repo.reports)
-    raw = w.agent.export_markdown(
-        visible_record(w, w.repo.reports[str(report_id)])["markdown"]
-    )
+    report = visible_record(w, w.repo.reports[str(report_id)])
+    raw = w.agent.export_markdown(report["markdown"])
     return Response(
         raw,
         media_type="text/markdown",
-        headers={
-            "Content-Disposition": f'attachment; filename="report-{report_id}.md"'
-        },
+        headers=download_headers(report["topic"]),
     )

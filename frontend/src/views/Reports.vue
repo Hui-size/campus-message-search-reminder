@@ -26,6 +26,7 @@ const source = defineModel<string>("source", { required: true });
 const start = defineModel<string>("start", { required: true });
 const end = defineModel<string>("end", { required: true });
 const hybrid = defineModel<boolean>("hybrid", { required: true });
+const showAllPending = ref(false);
 const topic = ref(""),
   open = ref(false),
   pending = ref(""),
@@ -83,6 +84,7 @@ watch(
   () => current.value?.report_id,
   () => {
     raw.value = false;
+    showAllPending.value = false;
     paper.value?.scrollTo(0, 0);
     if (!current.value) wide.value = false;
   },
@@ -183,8 +185,22 @@ const blocks = computed(() => {
           ? byRef.get(Number(t.slice(1, -1)))
           : undefined,
       }));
-      return { heading, bullet, parts, text, task };
+      return {
+        heading,
+        bullet,
+        parts,
+        text,
+        task,
+        pending: section === "待核实事项" && bullet,
+      };
     });
+});
+const pendingRows = computed(() => blocks.value.filter((line) => line.pending));
+const visibleBlocks = computed(() => {
+  if (showAllPending.value || pendingRows.value.length <= 5)
+    return blocks.value;
+  const hidden = new Set(pendingRows.value.slice(5));
+  return blocks.value.filter((line) => !hidden.has(line));
 });
 const headings = computed(() => blocks.value.filter((b) => b.heading));
 function jump(n: number) {
@@ -387,11 +403,11 @@ function exportSummary() {
               />{{ scope(current) }}
             </div>
             <div class="report-body">
-              <template v-for="(line, i) in blocks" :key="i">
+              <template v-for="(line, i) in visibleBlocks" :key="i">
                 <h3 v-if="line.heading">{{ line.text }}</h3>
                 <template v-else-if="line.task">
                   <div
-                    v-if="!blocks[i - 1]?.task"
+                    v-if="!visibleBlocks[i - 1]?.task"
                     class="report-task task-head"
                   >
                     <span>事项</span><span>负责人</span><span>地点 / 渠道</span
@@ -438,6 +454,22 @@ function exportSummary() {
                     ><template v-else>{{ s.text }}</template></template
                   >
                 </p>
+                <button
+                  v-if="
+                    pendingRows.length > 5 &&
+                    line ===
+                      pendingRows[showAllPending ? pendingRows.length - 1 : 4]
+                  "
+                  class="plain tool"
+                  :aria-expanded="showAllPending"
+                  @click="showAllPending = !showAllPending"
+                >
+                  {{
+                    showAllPending
+                      ? "收起待核实事项"
+                      : `展开其余 ${pendingRows.length - 5} 项`
+                  }}
+                </button>
               </template>
             </div>
             <template v-if="current.sources.length"

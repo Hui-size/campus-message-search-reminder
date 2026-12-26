@@ -11,6 +11,7 @@ import secrets
 from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
+from app.agent.reports import readable_report
 from app.agent.workflow import AgentService
 from app.contracts import ChatFilters, ContractError
 from app.core.config import uid
@@ -1647,7 +1648,7 @@ class PersistentWorkspace:
                 sources=[],
                 warnings=["SOURCE_DELETED"],
             )
-        return view
+        return readable_report(view)
 
     def list_reports(self, kb_id: str) -> list[dict]:
         with self.db.read() as connection:
