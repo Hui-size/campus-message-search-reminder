@@ -8,6 +8,7 @@ import {
   onBeforeUnmount,
   nextTick,
 } from "vue";
+import ChatTextImport from "../components/ChatTextImport.vue";
 import MediaImport from "../components/MediaImport.vue";
 import Glyph from "../components/Glyph.vue";
 import "./messages.css";
@@ -453,9 +454,11 @@ async function followDocument(
     current.error = e instanceof Error ? e.message : "状态查询中断";
   }
 }
+const chatReviewing = ref(false);
 const mediaMode = ref(false);
 const mediaKey = ref(0);
 watch(showImport, () => {
+  chatReviewing.value = false;
   mediaMode.value = false;
   mediaKey.value++;
 });
@@ -502,12 +505,6 @@ async function upload(file?: File, content = text.value) {
   text.value = "";
   showImport.value = false;
   void followDocument(job, serial, kb, sourceId, controller);
-}
-function pick(e: Event) {
-  const input = e.target as HTMLInputElement,
-    file = input.files?.[0];
-  input.value = "";
-  if (file) run(() => upload(file));
 }
 const retryContext = ref(0);
 watch(
@@ -902,7 +899,8 @@ async function retryImport() {
       <el-dialog
         v-model="showImport"
         title="导入聊天记录"
-        width="560px"
+        width="min(620px, 95vw)"
+        top="5vh"
         destroy-on-close
       >
         <div class="mail-import">
@@ -914,7 +912,7 @@ async function retryImport() {
             <button
               class="plain"
               :aria-pressed="!mediaMode"
-              :disabled="busy"
+              :disabled="busy || chatReviewing"
               @click="mediaMode = false"
             >
               文本 / TXT
@@ -922,7 +920,7 @@ async function retryImport() {
             <button
               class="plain"
               :aria-pressed="mediaMode"
-              :disabled="busy"
+              :disabled="busy || chatReviewing"
               @click="mediaMode = true"
             >
               图片 / 语音 / 视频
@@ -936,33 +934,14 @@ async function retryImport() {
             @append="appendRecord"
             @save="(record) => run(() => upload(undefined, record))"
           />
-          <template v-if="!mediaMode">
-            <p>请仅导入有权使用的脱敏记录。每条一行，时间按北京时间填写。</p>
-            <el-input
-              type="textarea"
-              v-model="text"
-              :rows="6"
-              placeholder="2026-12-21 10:00 | 张老师 | 请提交项目报告。"
-            />
-            <div class="row import-actions">
-              <span>UTF-8 · 最大 2 MiB</span>
-              <el-button
-                type="primary"
-                :disabled="busy || !text.trim()"
-                @click="run(() => upload())"
-                >导入文本</el-button
-              >
-              <label class="plain file-trigger">
-                <Glyph name="upload" :size="15" />上传 TXT 文件
-                <input
-                  aria-label="上传聊天记录"
-                  type="file"
-                  accept=".txt"
-                  :disabled="busy || !!text"
-                  @change="pick"
-              /></label>
-            </div>
-          </template>
+          <ChatTextImport
+            v-show="!mediaMode"
+            :key="'chat:' + source + ':' + mediaKey"
+            v-model="text"
+            :busy="busy"
+            @reviewing="chatReviewing = $event"
+            @save="(file) => run(() => upload(file))"
+          />
         </div>
       </el-dialog>
       <div v-if="importJob" class="import-status" role="status">

@@ -60,6 +60,7 @@ def test_contract():
     call("GET", "auth/me", 401)
     account()
     call("POST", "media-preview?ext=png", 422, content=b"broken")
+    call("POST", "chat-preview", files={"file": ("chat.txt", "甲：你好".encode())})
     original = client.headers["Authorization"]
     k = call("POST", "kbs", 201, json={"name": "课程"})["kb_id"]
     assert call("GET", "kbs")[0] == call("GET", "kbs/" + k)

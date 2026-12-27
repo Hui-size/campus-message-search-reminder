@@ -4,10 +4,11 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AwareDatetime
 
 from app.api.media import preview
+from app.api.chat_preview import preview_chat
 from app.api.source_actions import register_source_actions
 from app.api.chat_import import ChatImport, chat_form
 from app.api.routes import auth, body, listing, ok, run_index
@@ -40,6 +41,10 @@ async def sources(kb_id: UUID, w=auth):
 
 register_source_actions(router, auth, body, ok, persistent=False)
 router.add_api_route("/media-preview", preview, methods=["POST"], dependencies=[auth])
+
+@router.post("/chat-preview")
+async def chat_preview(request: Request, w=auth):
+    return await preview_chat(request, w, ok)
 
 @router.post("/chat-imports", status_code=202)
 async def upload(w=auth, form: ChatImport = Depends(chat_form)):

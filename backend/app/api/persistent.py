@@ -21,6 +21,7 @@ from pydantic import AwareDatetime
 
 from app.agent.report_digest import download_headers
 from app.api.media import preview
+from app.api.chat_preview import preview_chat
 from app.api.source_actions import register_source_actions
 from app.api.chat_import import ChatImport, chat_form
 from app.contracts import ContractError
@@ -354,6 +355,10 @@ def create_router(
 
     register_source_actions(router, protected, body, ok, persistent=True)
     router.add_api_route("/media-preview", preview, methods=["POST"], dependencies=[protected])
+
+    @router.post("/chat-preview")
+    async def chat_preview(request: Request, w=protected):
+        return await preview_chat(request, w, ok)
 
     @router.post("/chat-imports", dependencies=[Depends(cloud_consent)], status_code=202)
     async def import_chat(

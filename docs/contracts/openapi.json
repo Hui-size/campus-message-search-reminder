@@ -3465,6 +3465,145 @@
           }
         }
       }
+    },
+    "/api/chat-preview": {
+      "post": {
+        "summary": "聊天记录预览，不写入会话，最多 2 MiB",
+        "operationId": "previewChat",
+        "parameters": [
+          {
+            "name": "X-Cloud-Consent",
+            "in": "header",
+            "description": "仅主动选择 AI 辅助时必须传 allow",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "allow"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "assist": {
+                    "type": "string",
+                    "enum": [
+                      "yes"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "临时识别结果，不写入会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "OK"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "sender",
+                          "body",
+                          "date",
+                          "time",
+                          "original"
+                        ],
+                        "properties": {
+                          "sender": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string"
+                          },
+                          "date": {
+                            "type": "string"
+                          },
+                          "time": {
+                            "type": "string"
+                          },
+                          "original": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "request_id",
+                    "data"
+                  ]
+                },
+                "example": {
+                  "code": "OK",
+                  "message": "成功",
+                  "request_id": "00000000-0000-4000-8000-000000000008",
+                  "data": [
+                    {
+                      "sender": "张老师",
+                      "body": "请提交报告",
+                      "date": "2026-12-20",
+                      "time": "10:00",
+                      "original": "2026-12-20 10:00"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误码和 HTTP 状态见接口规范",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在或不可访问",
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

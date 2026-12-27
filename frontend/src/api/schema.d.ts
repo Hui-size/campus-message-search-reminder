@@ -472,6 +472,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 聊天记录预览，不写入会话，最多 2 MiB */
+        post: operations["previewChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3845,6 +3862,83 @@ export interface operations {
                         /** Format: uuid */
                         request_id: string;
                         data: components["schemas"]["Deleted"];
+                    };
+                };
+            };
+            /** @description 错误码和 HTTP 状态见接口规范 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "NOT_FOUND",
+                     *       "message": "资源不存在或不可访问",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    previewChat: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 仅主动选择 AI 辅助时必须传 allow */
+                "X-Cloud-Consent"?: "allow";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                    /** @enum {string} */
+                    assist?: "yes";
+                };
+            };
+        };
+        responses: {
+            /** @description 临时识别结果，不写入会话 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "OK",
+                     *       "message": "成功",
+                     *       "request_id": "00000000-0000-4000-8000-000000000008",
+                     *       "data": [
+                     *         {
+                     *           "sender": "张老师",
+                     *           "body": "请提交报告",
+                     *           "date": "2026-12-20",
+                     *           "time": "10:00",
+                     *           "original": "2026-12-20 10:00"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "OK";
+                        message: string;
+                        /** Format: uuid */
+                        request_id: string;
+                        data: {
+                            sender: string;
+                            body: string;
+                            date: string;
+                            time: string;
+                            original: string;
+                        }[];
                     };
                 };
             };
