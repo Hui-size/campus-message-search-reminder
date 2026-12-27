@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.timefmt import format_beijing
+from .grounding import requests
 
 FALLBACK = "模型暂不可用或输出未通过校验，已使用本地规则。"
 LIMIT = "资料较长，本次使用本地规则处理完整范围。"
@@ -67,8 +68,13 @@ def _validate(raw, records, purpose):
     hints = {}
     for task in reading.tasks:
         text = texts.get(task.ref, "")
-        if task.ref in hints or task.action not in text:
+        if task.ref in hints:
             continue
+        if task.action not in text:
+            grounded = next((r for r in requests(text) if task.action in r.forms), None)
+            if not grounded:
+                continue
+            task = task.model_copy(update={"action": grounded.title})
         # A model may combine the original action with a later update's
         # location. Only use literal fields from this row. Rules link updates.
         hints[task.ref] = task.model_copy(

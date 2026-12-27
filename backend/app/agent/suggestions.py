@@ -4,6 +4,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import re
 
+from .grounding import blocked_request, requests
+from . import notices
+
 TZ = timezone(timedelta(hours=8))
 
 _WEEKDAYS = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
@@ -31,8 +34,8 @@ _ACTION_RE = re.compile(
     r"提交|上交|交到|交至|报名|参加|开会|缴费|完成|准备|截止|领取|签到|集合|"
     r"改到|改为|改成|改至|再次改|延期|推迟|取消|不用交|不必交|作废|不交了"
 )
-_RESCHEDULE_RE = re.compile(r"改到|改为|改成|改至|再次改|延期|推迟|提前至|提前到|调整为|调整至|延至|改期|顺延|更正为")
-_CANCEL_RE = re.compile(r"取消|不用交|不必交|作废|不交了|不用提交|无需提交|不再提交")
+_RESCHEDULE_RE = re.compile(r"改到|改为|改成|改至|再次改|延期|推迟|延后至|延后到|提前至|提前到|调整为|调整至|延至|改期|顺延|更正为|调整到|变更为|变更至|改在")
+_CANCEL_RE = re.compile(r"取消|撤销|不用交|不必交|作废|不交了|(?:不用|无需|不必|不再)(?:提交|参加|上传|发送|上交|举办|举行)")
 _CHANNEL_CHANGE = re.compile(r"(?:地点|平台|渠道|提交方式|交付方式)\s*(?:改为|改成|调整为|改到|改至|更正为)\s*([\w-]{2,40})")
 _VAGUE_RE = re.compile(r"待定|另行通知|再通知|未定|不确定|下周")
 _DEFER_SUBMISSION = re.compile(r"下周\s*再(?:提)?交(?=$|[，,。；;！!\s]|到|至|作业|报告|项目|实验)")
@@ -216,7 +219,7 @@ def _topic(body):
         return "项目报告"
     if "报告" in body:
         return "报告"
-    if "实验" in body:
+    if re.search(r"实验(?!楼|室|中心|基地|大楼)", body):
         return "实验"
     if "作业" in body:
         return "作业"
@@ -278,7 +281,7 @@ def _title(body):
         return "提交实验报告"
     if "项目报告" in body or "报告" in body:
         return "提交项目报告"
-    if "实验" in body:
+    if re.search(r"实验(?!楼|室|中心|基地|大楼)", body):
         return "提交实验"
     if "作业" in body:
         return "提交作业"
@@ -335,7 +338,7 @@ def _find_task(tasks, by_key, assignee, topic):
         candidates = [
             item
             for item in tasks
-            if item.topic == topic and (not assignee or item.assignee == assignee)
+            if not item.cancelled and item.topic == topic and (not assignee or item.assignee == assignee)
         ]
         if len(candidates) == 1:
             return candidates[0], False
@@ -344,7 +347,7 @@ def _find_task(tasks, by_key, assignee, topic):
         candidates = [
             item
             for item in tasks
-            if item.topic in ("项目报告", "实验报告", "报告")
+            if not item.cancelled and item.topic in ("项目报告", "实验报告", "报告")
             and (not assignee or item.assignee == assignee)
         ]
         if len(candidates) == 1:
@@ -353,7 +356,7 @@ def _find_task(tasks, by_key, assignee, topic):
             return None, True
         return None, False
     if assignee:
-        candidates = [item for item in tasks if item.assignee == assignee]
+        candidates = [item for item in tasks if not item.cancelled and item.assignee == assignee]
         if len(candidates) == 1:
             return candidates[0], False
         if len(candidates) > 1:
@@ -429,7 +432,12 @@ def _clauses(rows, hints):
         hint = hints.get(ref)
         body = row.get("body", "")
         parts = [p.strip() for p in re.split(r"[;；\n]", body) if p.strip()]
-        if len(parts) > 1 and all(_ACTION_RE.search(p) or _RESCHEDULE_RE.search(p) for p in parts):
+        # "旧安排作废；改到…" is a single amendment, even across lines.
+        combine = any(notices.old_slot_only(p) for p in parts) and _RESCHEDULE_RE.search(body)
+        if not combine and len(parts) > 1 and all(
+            _ACTION_RE.search(p) or _RESCHEDULE_RE.search(p) or next(requests(p), None)
+            for p in parts
+        ):
             for part in parts:
                 yield row, part, hint if hint and hint.action in part else None
         else:
@@ -440,28 +448,53 @@ def suggest(rows, *, hints=None, cancelled=None):
     """rows 是已经授权的 ChatMessage 列表，只返回建议，不写库。"""
     tasks = []
     by_key = {}
+    senders = {}
+    rows = list(rows)
+    for row in rows:
+        senders.setdefault(row.get("source_id"), set()).add(row.get("sender", ""))
 
     for row, body, hint in _clauses(rows, hints or {}):
         if not body or body.endswith(("？", "?")):
             continue
 
+        if notices.availability_only(body):
+            continue
+        if re.search(r"(?:并未|没有|不会|不再|未|不|别|不要)取消", body) and not _RESCHEDULE_RE.search(body):
+            continue
         sent = _parse_sent(row["sent_at"])
         assignee = _extract_assignee(body) or (hint.assignee if hint else "")
+        if not assignee:
+            assignee = notices.addressee(body, senders[row.get("source_id")])
         topic = _topic(body)
-        due, invalid = _extract_due(body, sent)
+        change = _RESCHEDULE_RE.search(body)
+        when, old_slot = notices.active_change(body, change)
+        due, invalid = _extract_due(when, sent)
         channel = _CHANNEL_CHANGE.search(body)
         location = channel[1] if channel else _location(body) or (hint.location if hint else "")
-        is_update = bool(_RESCHEDULE_RE.search(body)) and not (channel and due is None)
+        is_update = bool(change) and not (channel and due is None)
         if _DEFER_SUBMISSION.search(body) and (topic or assignee or tasks):
             is_update = True
-        is_cancel = bool(_CANCEL_RE.search(body))
+        is_cancel = bool(_CANCEL_RE.search(body)) and not (is_update and old_slot)
         rule_action = _ACTION_RE.search(body)
         requested, blocked = _review_request(body)
-        if blocked and not (is_update or is_cancel):
+        grounded = next(requests(body), None)
+        if grounded and not (is_update or is_cancel):
+            requested = grounded.title
+            location = grounded.location or location
+        elif not (is_update or is_cancel):
+            if "签到" in body and not re.search(r"签到(?:表|二维码|链接|入口|记录)", body):
+                venue = re.search(r"(?:到|在|前往)([\w·-]{2,30}?)(?:进行)?签到", body)
+                if venue:
+                    location = venue[1]
+                requested = "到" + location + "签到" if location else "签到"
+            elif not requested and not topic:
+                requested = notices.event_title(body)
+        if (blocked or (not grounded and blocked_request(body))) and not (is_update or is_cancel):
             continue
         if requested and not (is_update or is_cancel):
             # An instruction to check a report is distinct from submitting it.
-            topic = requested
+            if not (grounded and requested.startswith("提交") and topic):
+                topic = requested
         else:
             requested = ""
         action = bool(requested or rule_action or hint or is_update)
@@ -471,17 +504,29 @@ def suggest(rows, *, hints=None, cancelled=None):
         msg_id = row["msg_id"]
         sender = row.get("sender", "")
 
-        task, ambiguous = _find_task(tasks, by_key, assignee, topic)
+        task, ambiguous = None, False
+        if is_update or is_cancel or channel:
+            task, ambiguous = notices.subject_match(tasks, body, assignee)
+        if not task and not ambiguous and not topic:
+            if is_cancel and not notices.generic_cancel(body) and not assignee:
+                continue
+            if is_update and notices.named_change(body, change):
+                ambiguous = True
+        if not task and not ambiguous:
+            task, ambiguous = _find_task(tasks, by_key, assignee, topic)
+        if task and task.cancelled:
+            task = None
         if not topic and not (is_update or is_cancel or is_note or channel) and (
             hint or (action and not location)
         ):
             task, ambiguous = None, False
         follow_up = is_update or is_cancel or (location and not hint) or is_note
-        if task is None and not topic and not assignee and follow_up:
-            if len(tasks) == 1:
-                task = tasks[0]
+        if task is None and not ambiguous and not topic and not assignee and follow_up:
+            active = [t for t in tasks if not t.cancelled]
+            if len(active) == 1:
+                task = active[0]
             else:
-                matches = [item for item in tasks if item.sender == sender]
+                matches = [item for item in active if item.sender == sender]
                 if len(matches) == 1:
                     task = matches[0]
                 elif tasks:

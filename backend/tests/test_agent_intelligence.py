@@ -195,3 +195,64 @@ def test_cancelled_notice_only_prompts_review_of_existing_reminder():
     assert len(pending) == 1 and "手动取消" in pending[0]["reason"]
     assert pending[0]["evidence_ids"] == ["msg-1", "msg-2"]
     assert saved["status"] == "pending" and suggest(data) == []
+
+
+@pytest.mark.parametrize("message,action,title,place", [
+    ("请你把这两本书还到图书馆一楼", "还书", "归还图书", "图书馆一楼"),
+    ("请把相机还给实验员", "归还相机", "归还相机", ""),
+    ("请将清单发给班长", "发送清单", "发送清单", ""),
+    ("记得把三份照片上传到共享盘", "上传照片", "上传照片", "共享盘"),
+    ("请将两台电脑送到机房", "送达电脑", "送达电脑", "机房"),
+    ("麻烦把签到表打印出来", "打印签到表", "打印签到表", ""),
+    ("请把台账整理好", "整理台账", "整理台账", ""),
+    ("请把身份证带到会场", "带上身份证", "带上身份证", "会场"),
+])
+def test_fronted_object_in_model_and_rules(message, action, title, place):
+    data = rows("明天16:30前" + message)
+    reply = dict(ref=1, action=action, assignee="虚构名字", location="不存在的地点")
+    provider = Provider(json.dumps(dict(tasks=[reply], points=[])))
+    items, warning = asyncio.run(agent(data, provider).extract(data))
+    assert not warning
+    for result in (items, suggest(data)):
+        item, = result
+        assert item["title"] == title
+        assert item["location"] == place and not item["assignee"]
+        assert item["due_at"] == "2026-12-22T16:30:00+08:00"
+        assert item["evidence_ids"] == ["msg-1"] and item["needs_review"]
+
+
+@pytest.mark.parametrize("message", [
+    "不要把设备送到机房", "我已经把设备送到机房了", "把设备送到机房了吗？",
+    "不用把设备送到机房", "请勿把设备送到机房", "取消把设备送到机房的安排",
+])
+def test_negative_or_completed_fronted_action(message):
+    data = rows(message)
+    reply = dict(ref=1, action="送到机房", assignee="", location="机房")
+    provider = Provider(json.dumps(dict(tasks=[reply], points=[])))
+    assert not asyncio.run(agent(data, provider).extract(data))[0]
+    assert not suggest(data)
+
+
+def test_reordered_action_not_inferred_across_clauses():
+    data = rows("请把相机还到器材室，书是借来的。")
+    reply = dict(ref=1, action="归还图书", assignee="", location="器材室")
+    provider = Provider(json.dumps(dict(tasks=[reply], points=[])))
+    items, warning = asyncio.run(agent(data, provider).extract(data))
+    assert warning == FALLBACK
+    assert [item["title"] for item in items] == ["归还相机"]
+
+
+def test_return_and_event_separate_dates():
+    data = rows("请在2027年1月5日16:30前把这两本书还到图书馆一楼。",
+                "请大家在2027年1月6日19:00到研讨室参加读书会，带上读书笔记。")
+    first, second = suggest(data)
+    assert first["due_at"] == "2027-01-05T16:30:00+08:00"
+    assert second["due_at"] == "2027-01-06T19:00:00+08:00"
+    assert first["evidence_ids"] == ["msg-1"] and second["evidence_ids"] == ["msg-2"]
+
+
+def test_direct_returns_and_future_tense():
+    assert suggest(rows("请明天还书"))[0]["title"] == "归还图书"
+    assert suggest(rows("明天归还相机"))[0]["title"] == "归还相机"
+    assert not suggest(rows("我已经归还相机了", "还书了吗？", "我将于明天归还相机。", "我已经把相机还给老师了。"))
+    assert suggest(rows("将于明天提交报告"))[0]["title"] == "提交项目报告"
